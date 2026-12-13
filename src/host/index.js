@@ -1,44 +1,13 @@
-import { isIP } from 'node:net'
-import z from '@deepseek-ai/schemastery'
+import { Config, validate } from './config.js'
 import qrcode from 'qrcode-generator'
-import { createAuth } from './auth.js'
+import { createAuth, requiresMigration } from './auth.js'
 import { listenProxy, urlHost } from './proxy.js'
 import { startTunnel } from './cloudflare.js'
 import { installManaged, uninstallManaged, managedStatus, managedPath } from './managed-cloudflared.js'
 
+export { Config }
 export const name = 'web-gateway'
-export const inject = ['webServer', 'connection', 'credentials']
-const port = fallback => z.natural().min(1).max(65535).default(fallback)
-const reference = fallback => z.string().pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).default(fallback)
-export const Config = z.object({
-  enabled: z.boolean().default(true),
-  exposure: z.object({ enabled: z.boolean().default(true), host: z.string().default('127.0.0.1'), port: port(18430) }).default({}),
-  auth: z.object({
-    enabled: z.boolean().default(true),
-    mode: z.union(['basic', 'native']).default('basic'),
-    username: z.string().default('admin'),
-    passwordRef: reference('DSH_WEB_GATEWAY_PASSWORD'),
-  }).default({}),
-  tunnel: z.object({
-    enabled: z.boolean().default(false), mode: z.union(['quick', 'token']).default('quick'),
-    originPort: port(18431), executable: z.string().min(1).default('cloudflared'),
-    publicHostname: z.string().default(''), tokenRef: reference('DSH_WEB_GATEWAY_CF_TOKEN'),
-    startupTimeoutMs: z.natural().min(1).max(2147483647).default(30000),
-  }).default({}),
-}).volatile()
-
-function validate(config) {
-  const { host, port } = config.exposure
-  if (!isIP(host) || host.includes('%') || /^(?:0\.0\.0\.0|::|::ffff:0\.0\.0\.0|::ffff:0:0)$/.test(new URL(`http://${urlHost(host)}`).hostname.replace(/^\[|\]$/g, ''))) {
-    throw new Error('绑定地址必须是具体的 IPv4 或 IPv6 地址')
-  }
-  if (!config.auth.username.trim() || config.auth.username.includes(':')) throw new Error('账号不能为空或包含冒号')
-  if (config.tunnel.enabled && config.tunnel.mode === 'token' && config.exposure.enabled && host === '127.0.0.1' && port === config.tunnel.originPort) {
-    throw new Error('网页入口与 Tunnel 源站不能占用同一端口')
-  }
-  const hostname = config.tunnel.publicHostname
-  if (hostname && !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(hostname)) throw new Error('请输入不带协议或路径的公开域名')
-}
+export const inject = ['webServer', 'connection', 'connection.authentication', 'credentials']
 const fingerprint = value => JSON.stringify(value)
 const message = error => error instanceof Error ? error.message : String(error)
 
@@ -65,7 +34,7 @@ export async function apply(ctx, config) {
     }
     return qrCache.get(value)
   }
-  const state = { exposure: { phase: 'stopped' }, auth: { mode: config.get().auth.mode, passwordConfigured: false }, tunnel: { phase: 'stopped' } }
+  const state = { exposure: { phase: 'stopped' }, auth: { migrationRequired: requiresMigration(config.get().auth), passwordConfigured: false }, tunnel: { phase: 'stopped' } }
   const disconnect = () => { exposure?.disconnect(); tunnelListener?.disconnect() }
   const auth = createAuth(ctx, config.get().auth, disconnect)
   function effectiveConfig() {
@@ -73,7 +42,7 @@ export async function apply(ctx, config) {
     if (next.enabled !== false) return next
     return { ...next, exposure: { ...next.exposure, enabled: false }, tunnel: { ...next.tunnel, enabled: false } }
   }
-  const getTunnelKey = next => fingerprint([next.tunnel.enabled, next.tunnel.mode, next.tunnel.originPort, next.tunnel.executable,
+  const getTunnelKey = next => fingerprint([next.tunnel.enabled, next.tunnel.mode, next.tunnel.originPort, next.tunnel.executable, next.tunnel.startupTimeoutMs,
     ...(next.tunnel.mode === 'token' ? [next.tunnel.publicHostname, next.tunnel.tokenRef, tokenRevision] : []), retryRevision])
   async function closeTunnel() {
     publicUrl = undefined
@@ -83,14 +52,14 @@ export async function apply(ctx, config) {
     tunnelListener = undefined
   }
   async function reconcile() {
-    if (stopped || managerBusy) return
+    if (stopped) return
     const next = effectiveConfig()
     const identity = fingerprint([next.auth, next.exposure.enabled || next.tunnel.enabled])
     if (identity !== authKey) {
       await auth.update(next.auth, next.exposure.enabled || next.tunnel.enabled)
       authKey = identity
     }
-    state.auth = { mode: next.auth.mode, passwordConfigured: Boolean((await ctx.credentials.resolve(next.auth.passwordRef))?.value),
+    state.auth = { migrationRequired: requiresMigration(next.auth), passwordConfigured: Boolean((await ctx.credentials.resolve(next.auth.passwordRef))?.value),
       tokenConfigured: Boolean((await ctx.credentials.resolve(next.tunnel.tokenRef))?.value) }
     if (stopped) return
     const key = fingerprint(next.exposure)
@@ -108,27 +77,27 @@ export async function apply(ctx, config) {
       }
     }
     const desired = getTunnelKey(next)
-    if (desired === tunnelKey || stopped) return
+    if (desired === tunnelKey || stopped || managerBusy) return
     startup?.controller.abort(new Error('Tunnel 配置已更新'))
     tunnelKey = desired
     const controller = new AbortController()
     startup = { key: desired, controller }
     state.tunnel = { phase: next.tunnel.enabled ? 'starting' : 'stopped' }
     tunnelTask = tunnelTask.then(async () => {
-      await closeTunnel()
-      if (controller.signal.aborted || stopped || !next.tunnel.enabled) return
       try {
-        if (next.tunnel.mode === 'token' && !next.tunnel.publicHostname) throw new Error('请填写公开域名')
+        await closeTunnel()
+        if (controller.signal.aborted || stopped || !next.tunnel.enabled) return
+        if (next.tunnel.mode === 'token' && !next.tunnel.publicHostname) throw Object.assign(new Error('请填写公开域名'), { localeKey: 'missingHostname' })
         const token = next.tunnel.mode === 'token' ? (await ctx.credentials.resolve(next.tunnel.tokenRef))?.value : undefined
         controller.signal.throwIfAborted()
-        if (next.tunnel.mode === 'token' && !token) throw new Error('请先配置 Cloudflare Tunnel token')
+        if (next.tunnel.mode === 'token' && !token) throw Object.assign(new Error('请先配置 Cloudflare Tunnel token'), { localeKey: 'missingTunnelToken' })
         tunnelListener = await listenProxy({ host: '127.0.0.1', port: next.tunnel.mode === 'quick' ? 0 : next.tunnel.originPort, upstreamOrigin: ctx.webServer.getOrigin(), auth,
           origins: () => [tunnelListener?.url, publicUrl] })
         controller.signal.throwIfAborted()
         state.tunnel = { phase: 'starting', originUrl: tunnelListener.url }
         const installed = await managedStatus()
         const executable = installed.installed ? managedPath() : next.tunnel.executable
-        if (!installed.installed && executable === 'cloudflared') throw new Error('请先安装 cloudflared')
+        if (!installed.installed && executable === 'cloudflared') throw Object.assign(new Error('请先安装 cloudflared'), { localeKey: 'missingConnector' })
         tunnel = await startTunnel({ ...next.tunnel, executable }, tunnelListener.url, token, controller.signal, error => {
           if (stopped || desired !== tunnelKey || controller.signal.aborted) return
           publicUrl = undefined
@@ -140,7 +109,9 @@ export async function apply(ctx, config) {
         state.tunnel = { phase: 'connected', originUrl: tunnelListener.url, publicUrl }
       } catch (error) {
         await closeTunnel()
-        if (!controller.signal.aborted && !stopped) state.tunnel = { phase: 'error', error: message(error) }
+        if (!controller.signal.aborted && !stopped) {
+          state.tunnel = { phase: 'error', error: message(error), errorKey: error?.localeKey }
+        }
       } finally { if (startup?.controller === controller) startup = undefined }
     }).catch(error => { state.tunnel = { phase: 'error', error: message(error) }; ctx.logger.warn(message(error)) })
   }
@@ -180,23 +151,19 @@ export async function apply(ctx, config) {
         let body
         try { body = await request.json() } catch { return new Response('Invalid JSON', { status: 400 }) }
         if (body?.type !== 'client-request' || typeof body.rpcId !== 'string' || body.method !== endpoint) return new Response('Invalid RPC request', { status: 400 })
+        const respond = result => Response.json({ type: 'server-response', rpcId: body.rpcId, result })
+        const fail = (code, message) => respond({ ok: false, error: { code, message, details: {} } })
         if (method === 'retryTunnel') { retryRevision++; void update() }
         if (method === 'status') {
-          state.cloudflared = { ...await managedStatus(), busy: managerBusy, progress: managerProgress }
-          const result = structuredClone(state)
-          if (config.get().auth.enabled !== false && config.get().auth.mode === 'native') {
-            for (const [item, key] of [[result.exposure, 'url'], [result.tunnel, 'publicUrl']]) {
-              if (!item[key] || typeof ctx.connection.authenticatedUrl !== 'function') continue
-              try { item.loginUrl = ctx.connection.authenticatedUrl(item[key]) } catch { /* Host does not expose a browser token. */ }
-            }
-          }
+          const installed = await managedStatus()
+          const result = structuredClone({ ...state, cloudflared: { ...installed, busy: managerBusy, progress: managerProgress } })
           for (const [item, key] of [[result.exposure, 'url'], [result.tunnel, 'publicUrl']]) {
-            if (item[key]) item.qr = qrData(item.loginUrl || item[key])
+            if (item[key]) item.qr = qrData(item[key])
           }
-          return Response.json({ type: 'server-response', rpcId: body.rpcId, result: { ok: true, value: result } })
+          return respond({ ok: true, value: result })
         }
         if (method === 'installCloudflared' || method === 'uninstallCloudflared') {
-          if (managerBusy) return Response.json({ type: 'server-response', rpcId: body.rpcId, result: { ok: false, error: { message: '操作正在进行' } } })
+          if (managerBusy) return fail('connectorBusy', '正在处理连接器，请稍后重试。')
           managerBusy = true
           managerProgress = { phase: method === 'installCloudflared' ? 'checking' : 'uninstalling' }
           try {
@@ -208,7 +175,7 @@ export async function apply(ctx, config) {
             if (method === 'installCloudflared') await installManaged(progress => { managerProgress = progress })
             else await uninstallManaged()
           } catch (error) {
-            return Response.json({ type: 'server-response', rpcId: body.rpcId, result: { ok: false, error: { message: message(error) } } })
+            return fail('web-gateway/connector-failed', message(error))
           } finally {
             managerBusy = false
             managerProgress = undefined
@@ -216,7 +183,7 @@ export async function apply(ctx, config) {
             void update()
           }
         }
-        return Response.json({ type: 'server-response', rpcId: body.rpcId, result: { ok: true, value: structuredClone(state) } })
+        return respond({ ok: true, value: structuredClone(state) })
       },
     })
   }

@@ -39,7 +39,13 @@ export async function listenProxy({ host, port, upstreamOrigin, auth, origins })
     for (const key of Object.keys(headers)) {
       if (key === 'forwarded' || key.startsWith('x-forwarded-')) delete headers[key]
     }
-    const exchange = request(target, { method: req.method, path: req.url, headers, agent: false })
+    let path = req.url
+    const parsed = new URL(path, 'http://proxy.invalid')
+    if ((parsed.pathname === '/' || parsed.pathname === '/connect') && parsed.searchParams.has('token')) {
+      parsed.searchParams.delete('token')
+      path = parsed.pathname + parsed.search
+    }
+    const exchange = request(target, { method: req.method, path, headers, agent: false })
     upstreams.set(exchange, req.socket)
     exchange.on('close', () => upstreams.delete(exchange))
     return exchange

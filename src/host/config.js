@@ -1,0 +1,35 @@
+import { isIP } from 'node:net'
+import z from '@deepseek-ai/schemastery'
+import { urlHost } from './proxy.js'
+
+const port = fallback => z.natural().min(1).max(65535).default(fallback)
+const reference = fallback => z.string().pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).default(fallback)
+export const Config = z.object({
+  enabled: z.boolean().default(true),
+  exposure: z.object({ enabled: z.boolean().default(true), host: z.string().default('127.0.0.1'), port: port(18430) }).default({}),
+  auth: z.object({
+    enabled: z.boolean().default(true),
+    mode: z.union(['basic', 'native']).default('basic'),
+    username: z.string().default('admin'),
+    passwordRef: reference('DSH_WEB_GATEWAY_PASSWORD'),
+  }).default({}),
+  tunnel: z.object({
+    enabled: z.boolean().default(false), mode: z.union(['quick', 'token']).default('quick'),
+    originPort: port(18431), executable: z.string().min(1).default('cloudflared'),
+    publicHostname: z.string().default(''), tokenRef: reference('DSH_WEB_GATEWAY_CF_TOKEN'),
+    startupTimeoutMs: z.natural().min(1).max(2147483647).default(30000),
+  }).default({}),
+}).volatile()
+
+export function validate(config) {
+  const { host, port } = config.exposure
+  if (!isIP(host) || host.includes('%') || /^(?:0\.0\.0\.0|::|::ffff:0\.0\.0\.0|::ffff:0:0)$/.test(new URL(`http://${urlHost(host)}`).hostname.replace(/^\[|\]$/g, ''))) {
+    throw new Error('绑定地址必须是具体的 IPv4 或 IPv6 地址')
+  }
+  if (!config.auth.username.trim() || config.auth.username.includes(':')) throw new Error('账号不能为空或包含冒号')
+  if (config.tunnel.enabled && config.tunnel.mode === 'token' && config.exposure.enabled && host === '127.0.0.1' && port === config.tunnel.originPort) {
+    throw new Error('网页入口与 Tunnel 源站不能占用同一端口')
+  }
+  const hostname = config.tunnel.publicHostname
+  if (hostname && !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(hostname)) throw new Error('请输入不带协议或路径的公开域名')
+}

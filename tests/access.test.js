@@ -13,8 +13,8 @@ const basic = value => `Basic ${Buffer.from(value).toString('base64')}`
 const policy = { mode: 'basic', username: 'admin', passwordRef: 'PASSWORD' }
 function authentication(resolve = async () => ({ value: 'secret' })) {
   let provider
-  const ctx = { get: () => ctx['connection.authentication'], credentials: { resolve }, connection: { createPeer: () => ({ dispose: async () => {} }) },
-    'connection.authentication': { register(value) { provider = value; return async () => { provider = undefined } } } }
+  const ctx = { credentials: { resolve }, connection: { createPeer: () => ({ dispose: async () => {} }),
+    authentication: { register(value) { provider = value; return async () => { provider = undefined } } } } }
   return { auth: createAuth(ctx, policy, () => {}), provider: () => provider }
 }
 
@@ -25,14 +25,15 @@ test('Basic requires the password and strips external identity before adding a p
   for (const authorization of [undefined, basic('admin:wrong'), basic('other:secret'), 'Bearer token']) {
     assert.equal(await auth.headers({ headers: { authorization, [AUTH_HEADER]: 'forged' } }), undefined)
   }
-  const headers = await auth.headers({ headers: { authorization: basic('admin:secret'), [AUTH_HEADER]: 'forged' } })
+  const headers = await auth.headers({ headers: { authorization: basic('admin:secret'), [AUTH_HEADER]: 'forged', cookie: 'dsh-desktop-session=other-identity' } })
+  assert.equal(headers.cookie, undefined)
   assert.equal(headers.authorization, undefined)
   assert.notEqual(headers[AUTH_HEADER], 'forged')
   assert.ok(provider().authenticate({ headers }))
   assert.equal(provider().authenticate({ headers: { [AUTH_HEADER]: 'forged' } }), undefined)
   await auth.update({ ...policy, mode: 'native' }, true)
   assert.equal(provider(), undefined)
-  assert.deepEqual(await auth.headers({ headers: { authorization: 'Bearer native', [AUTH_HEADER]: 'forged' } }), { authorization: 'Bearer native' })
+  assert.equal(await auth.headers({ headers: { authorization: basic('admin:secret'), [AUTH_HEADER]: 'forged' } }), undefined)
 })
 
 test('password revocation rejects a credential lookup already in flight', async t => {
@@ -81,7 +82,7 @@ function call(url, headers = {}, body) {
   })
 }
 
-test('proxy preserves request bodies and cookies, enforces external sources, rewrites only admitted origins', async t => {
+test('proxy preserves request bodies and response cookies while isolating Host credentials and sources', async t => {
   const { proxy, origin } = await mounted(t)
   const authorization = basic('admin:secret')
   for (const headers of [{ host: 'evil.example' }, { origin: 'null' }, { origin: 'https://evil.example' }, { 'sec-fetch-site': 'cross-site' }, { host: 'other.trycloudflare.com' }]) {
@@ -93,16 +94,23 @@ test('proxy preserves request bodies and cookies, enforces external sources, rew
   assert.equal((await call(proxy.url, { authorization, ...navigation }, 'payload')).status, 403)
   assert.equal((await call(proxy.url, { authorization, ...navigation, origin: 'https://evil.example' })).status, 403)
   assert.equal((await call(proxy.url, { [AUTH_HEADER]: 'forged', cookie: 'native=token' })).status, 401)
-  const response = await call(`${proxy.url}/echo?q=1`, { authorization, origin: proxy.url, 'x-forwarded-host': 'evil.example' }, 'payload')
+  const response = await call(`${proxy.url}/echo?q=1`, { authorization, origin: proxy.url, cookie: 'dsh-desktop-session=private', 'x-forwarded-host': 'evil.example' }, 'payload')
   assert.equal(response.status, 200)
   const value = JSON.parse(response.text)
   assert.equal(value.headers.host, new URL(origin).host)
   assert.equal(value.headers.origin, origin)
   assert.equal(value.headers.authorization, undefined)
+  assert.equal(value.headers.cookie, undefined)
   assert.equal(value.headers['x-forwarded-host'], undefined)
   assert.equal(value.body, 'payload')
   assert.equal(value.url, '/echo?q=1')
   assert.deepEqual(response.headers['set-cookie'], ['a=1', 'b=2'])
+  for (const path of ['/', '/connect']) {
+    const login = await call(`${proxy.url}${path}?token=host-token&other=1`, { authorization })
+    assert.equal(JSON.parse(login.text).url, `${path}?other=1`)
+  }
+  const ordinary = await call(`${proxy.url}/echo?token=app-value`, { authorization })
+  assert.equal(JSON.parse(ordinary.text).url, '/echo?token=app-value')
   assert.equal((await call(proxy.url, { authorization, host: 'active.trycloudflare.com', origin: 'https://active.trycloudflare.com' })).status, 200)
 })
 
@@ -177,32 +185,6 @@ test('spawn failure and runtime process exit are observable', async t => {
   const tunnel = await startTunnel(config, 'http://127.0.0.1:18431', undefined, new AbortController().signal, exited.resolve)
   t.after(() => tunnel.stop())
   assert.match((await exited.promise).message, /exited \(3\)/)
-})
-
-test('published Host bridge exchanges its token privately and is revoked with credentials', async t => {
-  let exchanges = 0
-  const upstream = createServer((req, res) => {
-    assert.equal(req.url, '/?token=launch')
-    exchanges++
-    res.writeHead(303, { location: './', 'set-cookie': 'host-session=private; HttpOnly; Path=/' }).end()
-  })
-  upstream.listen(0, '127.0.0.1')
-  await once(upstream, 'listening')
-  const origin = `http://127.0.0.1:${upstream.address().port}`
-  const auth = createAuth({ get: () => undefined, webServer: { getOrigin: () => origin },
-    connection: { authenticatedUrl: value => `${value}/?token=launch` }, credentials: { resolve: async () => ({ value: 'secret' }) } }, policy, () => {})
-  t.after(async () => { await auth.close(); upstream.closeAllConnections(); await new Promise(resolve => upstream.close(resolve)) })
-  await auth.update(policy, true)
-  const headers = { authorization: basic('admin:secret'), cookie: 'host-session=forged; unrelated=1' }
-  const result = await auth.headers({ headers })
-  assert.equal(result.cookie, 'unrelated=1; host-session=private')
-  assert.equal(result.authorization, undefined)
-  assert.equal(exchanges, 1)
-  await auth.headers({ headers })
-  assert.equal(exchanges, 1)
-  auth.revoke()
-  await auth.headers({ headers })
-  assert.equal(exchanges, 2)
 })
 
 test('process termination escalates when cloudflared ignores SIGTERM', { skip: process.platform === 'win32' }, async t => {

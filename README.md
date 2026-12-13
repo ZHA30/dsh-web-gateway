@@ -1,33 +1,23 @@
 # DSH Web Gateway
 
-Access the DeepSeek Harness web interface through a configurable local listener or Cloudflare Tunnel.
+Access DeepSeek Harness Desktop or Web through a local HTTP listener or Cloudflare Tunnel.
 
 > [!NOTE]
-> This plugin targets DeepSeek Harness `0.2.2-rc.5` and is configured under **Settings → Web Gateway**.
+> On DSH `0.3.0-rc.1`, run `dsh plugin --profile <profile> add dsh-web-gateway`, restart DSH, and open **Settings → Web Gateway**.
 
 > [!WARNING]
-> Basic Auth on the local listener uses plain HTTP, so use a trusted network or the tunnel's HTTPS address.
+> Both entries grant full DSH owner access, require no sign-in when Basic Auth is off, and should use HTTPS or a trusted network because the local listener uses plain HTTP.
 
 ## Features
 
-The plugin provides local access, authentication, and Cloudflare Tunnel management for Desktop and Web hosts.
+Configure local access, remote access, and Basic Auth independently.
 
-- **Local listener**: Choose the listening address and port independently of the host's own listener.
-- **Authentication**: Use the host's Token authentication, protect plugin entries with Basic Auth, or disable authentication.
-- **Cloudflare Tunnel**: Install, update, and uninstall `cloudflared` from settings and run a Quick Tunnel or a remotely managed tunnel.
-- **Access links**: Open the local or tunnel address from settings, with the host token included when available.
-- **Status**: View listener and tunnel state and retry a failed tunnel from settings.
-
-A remotely managed tunnel requires a public hostname configured in Cloudflare to route to the origin shown in settings.
-
-## Install
-
-Install the plugin into a DSH profile and restart the host.
-
-```sh
-dsh plugin --profile <profile> add dsh-web-gateway
-```
+- **Local listener** — Choose an IP address and port for direct browser access.
+- **Cloudflare Tunnel** — Manage `cloudflared` and connect through a temporary address or a hostname configured in Cloudflare.
+- **Basic Auth** — Require the same plugin username and password on both entries.
+- **Access links** — Open, copy, or scan the active address.
 
 ## References
 
 - [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)
+- [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)

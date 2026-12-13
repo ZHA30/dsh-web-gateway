@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
+import { createServer as createHttpServer } from 'node:http'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -29,16 +30,19 @@ async function runtime(t, overrides = {}, source = "console.error(`https://runti
   const executable = join(directory, 'cloudflared')
   await writeFile(executable, `#!/usr/bin/env node\n${source}\n`, { mode: 0o700 })
   let config = Config({ exposure: { enabled: false, port: await availablePort() }, tunnel: { enabled: true, originPort: await availablePort(), executable, ...overrides } }).get()
+  const upstream = createHttpServer((_request, response) => response.end('DSH'))
+  upstream.listen(0, '127.0.0.1')
+  await once(upstream, 'listening')
   const listeners = new Map()
   const routes = new Map()
   let dispose
-  const ctx = { fiber: {}, get: () => undefined, logger: { warn: error => { throw new Error(error) } },
+  const ctx = { fiber: {}, logger: { warn: error => { throw new Error(error) } },
     credentials: { resolve: async () => ({ value: 'password' }) },
-    webServer: { getOrigin: () => 'http://127.0.0.1:9' },
-    connection: { authenticatedUrl: value => `${value}/?token=test`, fetch: { register: route => routes.set(route.path, route) } },
+    webServer: { getOrigin: () => `http://127.0.0.1:${upstream.address().port}` },
+    connection: { createPeer: () => ({ dispose: async () => {} }), authentication: { register: () => async () => {} }, fetch: { register: route => routes.set(route.path, route) } },
     on: (name, callback) => listeners.set(name, callback), effect: callback => { dispose = callback() } }
   await apply(ctx, { get: () => config })
-  t.after(async () => { await dispose(); await rm(directory, { recursive: true, force: true }) })
+  t.after(async () => { await dispose(); await new Promise(resolve => upstream.close(resolve)); await rm(directory, { recursive: true, force: true }) })
   async function call(method) {
     const endpoint = `web-gateway/${method}`
     const response = await routes.get(`/api/${endpoint}`).fetch(new Request(`http://localhost/api/${endpoint}`, { method: 'POST', body: JSON.stringify({ type: 'client-request', rpcId: 'test', method: endpoint }) }))
@@ -76,19 +80,34 @@ test('local changes remain responsive while tunnel startup is pending and stop c
   assert.equal((await call('status')).tunnel.phase, 'stopped')
 })
 
-test('browser login links are included only for native authentication', async t => {
+test('changing the startup timeout applies to a pending tunnel', async t => {
+  const { call, update } = await runtime(t, { startupTimeoutMs: 20000 }, 'setInterval(()=>{},1000)')
+  await waitFor(() => call('status'), state => state.tunnel.phase === 'starting' && state.tunnel.originUrl)
+  await update(value => ({ ...value, tunnel: { ...value.tunnel, startupTimeoutMs: 100 } }))
+  const state = await waitFor(() => call('status'), state => state.tunnel.phase === 'error')
+  assert.match(state.tunnel.error, /timed out after 100ms/)
+})
+
+test('the auth switch controls access independently of both listeners', async t => {
   const { call, update } = await runtime(t)
-  await waitFor(() => call('status'), state => state.tunnel.phase === 'connected')
+  const initial = await waitFor(() => call('status'), state => state.tunnel.phase === 'connected')
   await update(value => ({ ...value, exposure: { ...value.exposure, enabled: true } }))
-  let state = await call('status')
-  assert.equal(state.exposure.loginUrl, undefined)
-  assert.equal(state.tunnel.loginUrl, undefined)
+  const exposure = (await call('status')).exposure.url
+  for (const enabled of [true, false, true]) {
+    await update(value => ({ ...value, auth: { ...value.auth, enabled } }))
+    for (const url of [exposure, initial.tunnel.originUrl]) {
+      const response = await fetch(url, { headers: { connection: 'close' } })
+      assert.equal(response.status, enabled ? 401 : 200)
+      assert.equal(response.headers.has('www-authenticate'), enabled)
+      await response.text()
+    }
+    const state = await call('status')
+    assert.equal(state.tunnel.publicUrl, initial.tunnel.publicUrl)
+    assert.equal(state.exposure.url, exposure)
+    assert.equal(state.exposure.loginUrl, undefined)
+    assert.equal(state.tunnel.loginUrl, undefined)
+  }
   await update(value => ({ ...value, auth: { ...value.auth, mode: 'native' } }))
-  state = await call('status')
-  assert.equal(state.exposure.loginUrl, `${state.exposure.url}/?token=test`)
-  assert.equal(state.tunnel.loginUrl, `${state.tunnel.publicUrl}/?token=test`)
-  await update(value => ({ ...value, auth: { ...value.auth, mode: 'basic' } }))
-  state = await call('status')
-  assert.equal(state.exposure.loginUrl, undefined)
-  assert.equal(state.tunnel.loginUrl, undefined)
+  assert.equal((await call('status')).auth.migrationRequired, true)
+  assert.equal((await fetch(exposure)).status, 401)
 })
