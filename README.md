@@ -8,6 +8,10 @@ Access DeepSeek Harness Desktop or Web through a local HTTP listener or Cloudfla
 > [!WARNING]
 > Both entries grant full DSH owner access, require no sign-in when Basic Auth is off, and should use HTTPS or a trusted network because the local listener uses plain HTTP.
 
+## Install from GitHub
+
+Run `dsh plugin --profile <profile> add github:ZHA30/dsh-web-gateway#<commit-sha>` with a trusted commit from v0.3.1 or later. If pnpm requests build approval, add the exact key it prints to `allowBuilds` in the profile’s `pnpm-workspace.yaml` and retry.
+
 ## Features
 
 Configure local access, remote access, and Basic Auth independently.

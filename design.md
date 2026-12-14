@@ -1,6 +1,6 @@
 | 设计项 | 当前设计 |
 | --- | --- |
-| 安装与兼容 | `dsh-web-gateway@0.3.0`，面向 DSH Desktop 和 Web `0.3.0-rc.1` 和 `0.3.0-rc.2`，要求 Node ≥24.9。Cordis 装载 `web-gateway`，界面入口为「设置 → Web Gateway」。 |
+| 安装与兼容 | `dsh-web-gateway@0.3.1`，面向 DSH Desktop 和 Web `0.3.0-rc.1` 和 `0.3.0-rc.2`，要求 Node ≥24.9。Cordis 装载 `web-gateway`，界面入口为「设置 → Web Gateway」。 |
 | 功能开关 | 本地监听、Basic Auth、Cloudflare Tunnel 独立配置。插件总开关关闭时停止两个入口。 |
 | 本地监听 | 默认开启，监听 `127.0.0.1:18430`。支持具体 IPv4 或 IPv6 地址及 1–65535 端口，使用 HTTP。 |
 | Basic Auth | 默认开启，两个入口共用账号和密码。默认账号为 `admin`，密码通过 `DSH_WEB_GATEWAY_PASSWORD` 引用读取。开启但未设密码时拒绝访问。 |
@@ -20,4 +20,4 @@
 | 设置页 | 顺序为本地监听、Basic Auth、Cloudflare Tunnel。三项共用开关、状态点和折叠行。展开后编辑参数，输入在失焦或按 Enter 时保存。 |
 | 状态与访问地址 | 设置页每 1.5 秒读取状态，显示连接器版本和操作进度。访问地址可打开、复制或扫码，链接与二维码只含入口地址。 |
 | 配置与管理接口 | 设置通过 configForms 按修订号写入，密码和隧道令牌由 Credentials 保存。状态、重试和连接器管理使用宿主的 owner Fetch 路由。 |
-| 构建与交付 | Host 使用 ESM，Client 打包为宿主模块并复用 DSH UI Primitives。CI 检查构建、测试和打包。 |
+| 构建与交付 | Host 使用 ESM，Client 打包为宿主模块并复用 DSH UI Primitives。`prepare` 构建客户端入口，Git 安装需在 profile 中允许构建。CI 检查构建、测试和打包。 |
