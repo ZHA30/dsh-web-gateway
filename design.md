@@ -1,6 +1,6 @@
 | 设计项 | 当前设计 |
 | --- | --- |
-| 安装与兼容 | `dsh-web-gateway@0.2.0`，面向 DSH Desktop 和 Web `0.3.0-rc.1`，要求 Node ≥24.9。Cordis 装载 `web-gateway`，界面入口为「设置 → Web Gateway」。 |
+| 安装与兼容 | `dsh-web-gateway@0.3.0`，面向 DSH Desktop 和 Web `0.3.0-rc.1` 和 `0.3.0-rc.2`，要求 Node ≥24.9。Cordis 装载 `web-gateway`，界面入口为「设置 → Web Gateway」。 |
 | 功能开关 | 本地监听、Basic Auth、Cloudflare Tunnel 独立配置。插件总开关关闭时停止两个入口。 |
 | 本地监听 | 默认开启，监听 `127.0.0.1:18430`。支持具体 IPv4 或 IPv6 地址及 1–65535 端口，使用 HTTP。 |
 | Basic Auth | 默认开启，两个入口共用账号和密码。默认账号为 `admin`，密码通过 `DSH_WEB_GATEWAY_PASSWORD` 引用读取。开启但未设密码时拒绝访问。 |
@@ -14,6 +14,9 @@
 | 连接器管理 | 设置页支持安装、更新和卸载 `cloudflared`。从官方发布下载并校验 SHA-256，托管版本优先，也可在配置中指定可执行文件。 |
 | Tunnel 生命周期 | 默认启动超时 30 秒。配置变化可取消启动，进程异常退出时显示错误并提供重试。 |
 | 代理 | 校验入口的 Host 和 Origin，转发 HTTP、流式响应及 WebSocket。上游地址由当前宿主 WebServer 提供。 |
+| 浏览器界面 | 网关运行 DSH Web 客户端，沿用浏览器账号、快捷键、附件上传和文件预览下载。工作区与会话由同一宿主管理。 |
+| 客户端模块 | 网关沿用宿主的客户端模块。Desktop 网关保留右侧浏览器标签，并在网页中使用 iframe。 |
+| 工作区目录 | 网关复用 DSH 网页目录选择器，列出或创建宿主机目录。Desktop 保留系统选择器。 |
 | 设置页 | 顺序为本地监听、Basic Auth、Cloudflare Tunnel。三项共用开关、状态点和折叠行。展开后编辑参数，输入在失焦或按 Enter 时保存。 |
 | 状态与访问地址 | 设置页每 1.5 秒读取状态，显示连接器版本和操作进度。访问地址可打开、复制或扫码，链接与二维码只含入口地址。 |
 | 配置与管理接口 | 设置通过 configForms 按修订号写入，密码和隧道令牌由 Credentials 保存。状态、重试和连接器管理使用宿主的 owner Fetch 路由。 |
