@@ -1,6 +1,6 @@
 {
   "name": "dsh-web-gateway",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "main": "./src/host/index.js",
   "description": "Web Gateway, Basic Auth and Cloudflare Tunnel for DeepSeek Harness",
@@ -47,7 +47,7 @@
     "test": "node --test tests/*.test.js",
     "check": "npm run build && node --check dist/client.js && node --check src/host/index.js && node --check src/host/config.js && node --check src/host/auth.js && node --check src/host/proxy.js && node --check src/host/directory-browser.js && node --check src/host/cloudflare.js && node --check src/host/managed-cloudflared.js",
     "build": "node build-client.js",
-    "prepack": "npm run build"
+    "prepare": "npm run build"
   },
   "icon": "./assets/icon.svg",
   "license": "MIT",
