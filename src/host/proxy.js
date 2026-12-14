@@ -1,5 +1,6 @@
 import { createServer, request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
+import { directoryBrowserPath } from './directory-browser.js'
 
 const HOP_HEADERS = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']
 export const urlHost = host => host.includes(':') ? `[${host}]` : host
@@ -41,6 +42,8 @@ export async function listenProxy({ host, port, upstreamOrigin, auth, origins })
     }
     let path = req.url
     const parsed = new URL(path, 'http://proxy.invalid')
+    const directoryPath = req.method === 'POST' && directoryBrowserPath(parsed.pathname)
+    if (directoryPath) path = directoryPath
     if ((parsed.pathname === '/' || parsed.pathname === '/connect') && parsed.searchParams.has('token')) {
       parsed.searchParams.delete('token')
       path = parsed.pathname + parsed.search

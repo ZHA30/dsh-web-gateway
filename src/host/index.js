@@ -1,6 +1,7 @@
 import { Config, validate } from './config.js'
 import qrcode from 'qrcode-generator'
 import { createAuth, requiresMigration } from './auth.js'
+import { installDirectoryBrowser } from './directory-browser.js'
 import { listenProxy, urlHost } from './proxy.js'
 import { startTunnel } from './cloudflare.js'
 import { installManaged, uninstallManaged, managedStatus, managedPath } from './managed-cloudflared.js'
@@ -37,6 +38,7 @@ export async function apply(ctx, config) {
   const state = { exposure: { phase: 'stopped' }, auth: { migrationRequired: requiresMigration(config.get().auth), passwordConfigured: false }, tunnel: { phase: 'stopped' } }
   const disconnect = () => { exposure?.disconnect(); tunnelListener?.disconnect() }
   const auth = createAuth(ctx, config.get().auth, disconnect)
+  await installDirectoryBrowser(ctx, auth)
   function effectiveConfig() {
     const next = config.get()
     if (next.enabled !== false) return next

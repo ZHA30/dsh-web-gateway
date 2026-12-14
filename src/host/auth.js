@@ -1,6 +1,13 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
 export const AUTH_HEADER = 'x-dsh-web-gateway-auth'
+function matchesSecret(value, secret) {
+  if (typeof value !== 'string') return false
+  const actual = Buffer.from(value)
+  const expected = Buffer.from(secret)
+  return actual.length === expected.length && timingSafeEqual(actual, expected)
+}
+
 const digest = value => createHash('sha256').update(value).digest()
 
 // A legacy Native configuration still needs an explicit choice in settings.
@@ -35,15 +42,12 @@ export function createAuth(ctx, initial, disconnect) {
       }
       if (bridge) return
       const secret = randomBytes(32).toString('base64url')
-      const expected = Buffer.from(secret)
       const peer = ctx.connection.createPeer({ principal: { kind: 'owner' } })
       try {
         const dispose = ctx.connection.authentication.register({
           authenticate(req) {
             const value = req.headers instanceof Headers ? req.headers.get(AUTH_HEADER) : req.headers[AUTH_HEADER]
-            if (typeof value !== 'string') return
-            const actual = Buffer.from(value)
-            if (actual.length === expected.length && timingSafeEqual(actual, expected)) return peer
+            if (matchesSecret(value, secret)) return peer
           },
         })
         bridge = { secret, peer, dispose }
@@ -53,6 +57,8 @@ export function createAuth(ctx, initial, disconnect) {
       }
     },
     revoke,
+    owns: peer => bridge !== undefined && bridge.peer.id === peer?.id,
+    isBridgeRequest: request => bridge !== undefined && matchesSecret(request.headers.get(AUTH_HEADER), bridge.secret),
     async headers(req) {
       const current = generation
       const policy = config
