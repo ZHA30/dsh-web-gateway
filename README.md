@@ -3,7 +3,7 @@
 Access DeepSeek Harness Desktop or Web through a local HTTP listener or Cloudflare Tunnel.
 
 > [!NOTE]
-> On DSH `0.3.0-rc.1` or `0.3.0-rc.2`, run `dsh plugin --profile <profile> add dsh-web-gateway`, restart DSH, and open **Settings → Web Gateway**.
+> On DSH `0.3.0-rc.4`, run `dsh plugin --profile <profile> add dsh-web-gateway`, restart DSH, and open **Settings → Web Gateway**.
 
 > [!WARNING]
 > Both entries grant full DSH owner access, require no sign-in when Basic Auth is off, and should use HTTPS or a trusted network because the local listener uses plain HTTP.

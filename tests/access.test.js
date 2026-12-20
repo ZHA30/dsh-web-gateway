@@ -10,7 +10,7 @@ import { listenProxy } from '../src/host/proxy.js'
 import { startTunnel } from '../src/host/cloudflare.js'
 
 const basic = value => `Basic ${Buffer.from(value).toString('base64')}`
-const policy = { mode: 'basic', username: 'admin', passwordRef: 'PASSWORD' }
+const policy = { username: 'admin', passwordRef: 'PASSWORD' }
 function authentication(resolve = async () => ({ value: 'secret' })) {
   let provider
   const ctx = { credentials: { resolve }, connection: { createPeer: () => ({ dispose: async () => {} }),
@@ -31,7 +31,7 @@ test('Basic requires the password and strips external identity before adding a p
   assert.notEqual(headers[AUTH_HEADER], 'forged')
   assert.ok(provider().authenticate({ headers }))
   assert.equal(provider().authenticate({ headers: { [AUTH_HEADER]: 'forged' } }), undefined)
-  await auth.update({ ...policy, mode: 'native' }, true)
+  await auth.update(policy, false)
   assert.equal(provider(), undefined)
   assert.equal(await auth.headers({ headers: { authorization: basic('admin:secret'), [AUTH_HEADER]: 'forged' } }), undefined)
 })

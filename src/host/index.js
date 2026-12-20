@@ -1,6 +1,6 @@
 import { Config, validate } from './config.js'
 import qrcode from 'qrcode-generator'
-import { createAuth, requiresMigration } from './auth.js'
+import { createAuth } from './auth.js'
 import { installDirectoryBrowser } from './directory-browser.js'
 import { listenProxy, urlHost } from './proxy.js'
 import { startTunnel } from './cloudflare.js'
@@ -35,7 +35,7 @@ export async function apply(ctx, config) {
     }
     return qrCache.get(value)
   }
-  const state = { exposure: { phase: 'stopped' }, auth: { migrationRequired: requiresMigration(config.get().auth), passwordConfigured: false }, tunnel: { phase: 'stopped' } }
+  const state = { exposure: { phase: 'stopped' }, auth: { passwordConfigured: false }, tunnel: { phase: 'stopped' } }
   const disconnect = () => { exposure?.disconnect(); tunnelListener?.disconnect() }
   const auth = createAuth(ctx, config.get().auth, disconnect)
   await installDirectoryBrowser(ctx, auth)
@@ -61,7 +61,7 @@ export async function apply(ctx, config) {
       await auth.update(next.auth, next.exposure.enabled || next.tunnel.enabled)
       authKey = identity
     }
-    state.auth = { migrationRequired: requiresMigration(next.auth), passwordConfigured: Boolean((await ctx.credentials.resolve(next.auth.passwordRef))?.value),
+    state.auth = { passwordConfigured: Boolean((await ctx.credentials.resolve(next.auth.passwordRef))?.value),
       tokenConfigured: Boolean((await ctx.credentials.resolve(next.tunnel.tokenRef))?.value) }
     if (stopped) return
     const key = fingerprint(next.exposure)
@@ -84,11 +84,15 @@ export async function apply(ctx, config) {
     tunnelKey = desired
     const controller = new AbortController()
     startup = { key: desired, controller }
-    state.tunnel = { phase: next.tunnel.enabled ? 'starting' : 'stopped' }
+    state.tunnel = { phase: next.tunnel.enabled ? 'starting' : 'stopping' }
     tunnelTask = tunnelTask.then(async () => {
       try {
         await closeTunnel()
-        if (controller.signal.aborted || stopped || !next.tunnel.enabled) return
+        if (controller.signal.aborted || stopped) return
+        if (!next.tunnel.enabled) {
+          state.tunnel = { phase: 'stopped' }
+          return
+        }
         if (next.tunnel.mode === 'token' && !next.tunnel.publicHostname) throw Object.assign(new Error('请填写公开域名'), { localeKey: 'missingHostname' })
         const token = next.tunnel.mode === 'token' ? (await ctx.credentials.resolve(next.tunnel.tokenRef))?.value : undefined
         controller.signal.throwIfAborted()

@@ -1,23 +1,14 @@
-| 设计项 | 当前设计 |
-| --- | --- |
-| 安装与兼容 | `dsh-web-gateway@0.3.1`，面向 DSH Desktop 和 Web `0.3.0-rc.1` 和 `0.3.0-rc.2`，要求 Node ≥24.9。Cordis 装载 `web-gateway`，界面入口为「设置 → Web Gateway」。 |
-| 功能开关 | 本地监听、Basic Auth、Cloudflare Tunnel 独立配置。插件总开关关闭时停止两个入口。 |
-| 本地监听 | 默认开启，监听 `127.0.0.1:18430`。支持具体 IPv4 或 IPv6 地址及 1–65535 端口，使用 HTTP。 |
-| Basic Auth | 默认开启，两个入口共用账号和密码。默认账号为 `admin`，密码通过 `DSH_WEB_GATEWAY_PASSWORD` 引用读取。开启但未设密码时拒绝访问。 |
-| 免登录访问 | 关闭 Basic Auth 后，已启用的入口无需登录即可访问。经插件入口连接的访问者拥有完整 DSH 权限。 |
-| 旧版认证配置 | 旧 Native 配置在认证开关开启时拒绝访问。可在设置中开启 Basic Auth 并设置密码来迁移。 |
-| 宿主身份 | 插件通过自己的认证 provider 将请求映射为宿主 owner Peer。代理移除浏览器 Cookie、Authorization 和外部私有身份头，过滤宿主登录路径中的 Token 参数。 |
-| 认证变更 | 修改认证设置或密码会断开两个插件入口上的现有连接。宿主自身登录独立。 |
-| Cloudflare Tunnel | 默认关闭。独立回环源站转发到同一 DSH 宿主，关闭本地监听后仍可运行。 |
-| 临时地址 | Quick Tunnel 自动分配回环端口和公网地址。获取公开地址且连接器注册成功后显示已连接。 |
-| 固定域名 | 配置公开域名和隧道令牌，在 Cloudflare 将流量指向插件源站，默认 `http://127.0.0.1:18431`。令牌引用为 `DSH_WEB_GATEWAY_CF_TOKEN`。 |
-| 连接器管理 | 设置页支持安装、更新和卸载 `cloudflared`。从官方发布下载并校验 SHA-256，托管版本优先，也可在配置中指定可执行文件。 |
-| Tunnel 生命周期 | 默认启动超时 30 秒。配置变化可取消启动，进程异常退出时显示错误并提供重试。 |
-| 代理 | 校验入口的 Host 和 Origin，转发 HTTP、流式响应及 WebSocket。上游地址由当前宿主 WebServer 提供。 |
-| 浏览器界面 | 网关运行 DSH Web 客户端，沿用浏览器账号、快捷键、附件上传和文件预览下载。工作区与会话由同一宿主管理。 |
-| 客户端模块 | 网关沿用宿主的客户端模块。Desktop 网关保留右侧浏览器标签，并在网页中使用 iframe。 |
-| 工作区目录 | 网关复用 DSH 网页目录选择器，列出或创建宿主机目录。Desktop 保留系统选择器。 |
-| 设置页 | 顺序为本地监听、Basic Auth、Cloudflare Tunnel。三项共用开关、状态点和折叠行。展开后编辑参数，输入在失焦或按 Enter 时保存。 |
-| 状态与访问地址 | 设置页每 1.5 秒读取状态，显示连接器版本和操作进度。访问地址可打开、复制或扫码，链接与二维码只含入口地址。 |
-| 配置与管理接口 | 设置通过 configForms 按修订号写入，密码和隧道令牌由 Credentials 保存。状态、重试和连接器管理使用宿主的 owner Fetch 路由。 |
-| 构建与交付 | Host 使用 ESM，Client 打包为宿主模块并复用 DSH UI Primitives。`prepare` 构建客户端入口，Git 安装需在 profile 中允许构建。CI 检查构建、测试和打包。 |
+# design.md
+
+DSH Web Gateway 为 DSH Desktop 和 Web 用户提供浏览器入口，用于访问现有宿主的工作区和会话。
+
+本文档只记录可核对的系统约定与实现入口，不规定实现路径。
+
+| 范围 | 设计 | 实现入口 |
+| --- | --- | --- |
+| 系统目标 | 目标：用户可从本地监听或 Cloudflare Tunnel 使用 DSH Web 客户端；边界：不创建独立宿主或复制工作区与会话；验收：在同一宿主启用两个入口后，分别打开两处地址可看到同一工作区和会话。 | [README](README.md)、[宿主入口](src/host/index.js) |
+| 功能边界 | 目标：独立控制两个入口并支持一次关闭两者；边界：关闭网关不停止 DSH 宿主，关闭单个入口不应停止另一入口；验收：`npm test` 中入口独立启停测试通过。 | [宿主入口](src/host/index.js)、[运行测试](tests/runtime.test.js) |
+| 配置与构建 | 目标：提供默认开启回环监听及认证、关闭 Tunnel 的可安装插件；边界：仅支持 DSH 0.3.0-rc.4，不接受通配绑定，插件配置不保存密码和令牌原文；验收：默认配置只在 `127.0.0.1:18430` 开放网关入口，绑定地址设为 `0.0.0.0` 时被拒绝，且 `npm run check` 通过。 | [配置](src/host/config.js)、[包清单](package.json)、[构建入口](build-client.js) |
+| 认证与代理 | 目标：为获准访问者提供宿主 owner 权限以及 HTTP、流式响应和 WebSocket 访问；边界：不采信浏览器传入的宿主身份，不改变宿主自身登录，关闭认证后不再阻止可达入口的访问者取得 owner 权限；验收：`npm test` 中认证撤销、身份隔离、流式转发和 WebSocket 测试通过。 | [认证](src/host/auth.js)、[代理](src/host/proxy.js)、[访问测试](tests/access.test.js) |
+| Cloudflare Tunnel | 目标：提供临时地址和固定域名两种公网入口并支持管理托管连接器；边界：源站仅监听回环地址，连接尚未注册时不报告已连接，源站关闭前不报告已停止；验收：`npm test` 中就绪、超时、取消与进程退出测试通过，固定域名部署后可通过该域名打开网关。 | [宿主入口](src/host/index.js)、[Tunnel](src/host/cloudflare.js)、[连接器](src/host/managed-cloudflared.js)、[访问测试](tests/access.test.js) |
+| 设置与目录选择 | 目标：用户可修改配置、查看入口状态、复制访问地址并在网页中选择宿主机目录；边界：管理接口仅允许 owner 访问，链接和二维码不携带凭据，Desktop 原生界面保留系统目录选择器；验收：在设置页修改监听端口后，状态与复制地址显示新端口，且 `npm test` 中两个入口的目录浏览测试通过。 | [设置面板](src/client/panel.js)、[管理接口](src/host/index.js)、[目录浏览](src/host/directory-browser.js)、[运行测试](tests/runtime.test.js) |

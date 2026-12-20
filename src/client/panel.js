@@ -2,7 +2,7 @@ import { createElement as h, useEffect, useRef, useState } from 'react'
 import { Button, StateDot, writeClipboard, IconCheckOutlineRegular, IconCloseOutlineRegular, IconCopyOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Address, Caption, Choice, Field, Section } from './controls.js'
 
-const phases = { enabled: 'enabled', stopped: 'stopped', starting: 'starting', listening: 'listening', connected: 'connected', error: 'failed' }
+const phases = { enabled: 'enabled', stopped: 'stopped', stopping: 'stopping', starting: 'starting', listening: 'listening', connected: 'connected', error: 'failed' }
 const address = 'dsh-resource://web-gateway/status'
 
 function Editor({ snapshot, runtime, save, credentials, retry, manage, t }) {
@@ -55,9 +55,8 @@ function Editor({ snapshot, runtime, save, credentials, retry, manage, t }) {
           ])
         : save([key, 'enabled'], value)) }, ...children)
   }
-  const authEnabled = config.auth.enabled !== false && config.auth.mode === 'basic'
-  const authPhase = runtime?.auth?.migrationRequired ? 'error'
-    : !authEnabled ? 'stopped'
+  const authEnabled = config.auth.enabled !== false
+  const authPhase = !authEnabled ? 'stopped'
     : !runtime ? 'starting'
     : runtime.auth.passwordConfigured ? 'enabled' : 'error'
   const entry = runtime?.exposure
@@ -80,14 +79,12 @@ function Editor({ snapshot, runtime, save, credentials, retry, manage, t }) {
       entry?.error && h('p', { role: 'alert' }, entry.error)),
     h(Section, {
       title: 'Basic Auth',
-      description: t(runtime?.auth?.migrationRequired ? 'migration'
-        : config.auth.enabled === false ? 'authenticationOff'
+      description: t(config.auth.enabled === false ? 'authenticationOff'
         : runtime && !runtime.auth.passwordConfigured ? 'passwordMissing' : 'authenticationDesc'),
       indicator: dot({ phase: authPhase }),
       enabled: authEnabled,
       disabled: locked,
-      toggle: enabled => run(() => save(['auth', 'enabled'], enabled,
-        config.auth.mode === 'native' ? [{ op: 'set', path: ['auth', 'mode'], value: 'basic' }] : [])),
+      toggle: enabled => run(() => save(['auth', 'enabled'], enabled)),
     },
     h('div', { className: 'dsh-wa-fields' }, field('auth', 'username', t('username')),
       secret(config.auth.passwordRef, t('password')))),

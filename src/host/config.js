@@ -9,7 +9,6 @@ export const Config = z.object({
   exposure: z.object({ enabled: z.boolean().default(true), host: z.string().default('127.0.0.1'), port: port(18430) }).default({}),
   auth: z.object({
     enabled: z.boolean().default(true),
-    mode: z.union(['basic', 'native']).default('basic'),
     username: z.string().default('admin'),
     passwordRef: reference('DSH_WEB_GATEWAY_PASSWORD'),
   }).default({}),

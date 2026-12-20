@@ -84,8 +84,7 @@ test('local listener is independent of a connected tunnel and both shut down', a
   assert.equal((await call('status')).tunnel.phase, 'connected')
   await update(value => ({ ...value, tunnel: { ...value.tunnel, enabled: false } }))
   await waitFor(() => call('status'), state => state.tunnel.phase === 'stopped')
-  // The listener has been released, not merely hidden from the status response.
-  await waitFor(async () => { try { await fetch(`http://127.0.0.1:${config().tunnel.originPort}`); return false } catch { return true } }, Boolean)
+  await assert.rejects(fetch(initial.tunnel.originUrl))
 })
 
 test('local changes remain responsive while tunnel startup is pending and stop cancels it', async t => {
@@ -97,7 +96,7 @@ test('local changes remain responsive while tunnel startup is pending and stop c
   assert.equal((await call('status')).exposure.url, `http://127.0.0.1:${config().exposure.port}`)
   await update(value => ({ ...value, tunnel: { ...value.tunnel, enabled: false } }))
   await waitFor(async () => { try { await fetch(`http://127.0.0.1:${config().tunnel.originPort}`); return false } catch { return true } }, Boolean)
-  assert.equal((await call('status')).tunnel.phase, 'stopped')
+  await waitFor(() => call('status'), state => state.tunnel.phase === 'stopped')
 })
 
 test('changing the startup timeout applies to a pending tunnel', async t => {
@@ -127,9 +126,6 @@ test('the auth switch controls access independently of both listeners', async t 
     assert.equal(state.exposure.loginUrl, undefined)
     assert.equal(state.tunnel.loginUrl, undefined)
   }
-  await update(value => ({ ...value, auth: { ...value.auth, mode: 'native' } }))
-  assert.equal((await call('status')).auth.migrationRequired, true)
-  assert.equal((await fetch(exposure)).status, 401)
 })
 
 test('both gateway listeners use the in-app host directory browser', async t => {
