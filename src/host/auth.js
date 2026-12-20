@@ -10,11 +10,6 @@ function matchesSecret(value, secret) {
 
 const digest = value => createHash('sha256').update(value).digest()
 
-// A legacy Native configuration still needs an explicit choice in settings.
-export function requiresMigration(config) {
-  return config.enabled !== false && config.mode === 'native'
-}
-
 export function createAuth(ctx, initial, disconnect) {
   let config = initial
   let generation = 0
@@ -36,7 +31,7 @@ export function createAuth(ctx, initial, disconnect) {
     async update(next, enabled) {
       revoke()
       config = next
-      if (!enabled || requiresMigration(next)) {
+      if (!enabled) {
         await closeBridge()
         return
       }
