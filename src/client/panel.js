@@ -78,7 +78,7 @@ function Editor({ snapshot, runtime, save, credentials, retry, manage, t }) {
       h('div', { className: 'dsh-wa-fields' }, field('exposure', 'host', t('host')), field('exposure', 'port', t('port'), 'number')),
       entry?.error && h('p', { role: 'alert' }, entry.error)),
     h(Section, {
-      title: 'Basic Auth',
+      title: t('authentication'),
       description: t(config.auth.enabled === false ? 'authenticationOff'
         : runtime && !runtime.auth.passwordConfigured ? 'passwordMissing' : 'authenticationDesc'),
       indicator: dot({ phase: authPhase }),
@@ -86,8 +86,12 @@ function Editor({ snapshot, runtime, save, credentials, retry, manage, t }) {
       disabled: locked,
       toggle: enabled => run(() => save(['auth', 'enabled'], enabled)),
     },
+    h(Choice, { title: t('authMode'), description: t('authModeDesc'), value: config.auth.mode ?? 'basic',
+      choices: [['basic', t('basicMode')], ['page', t('pageMode')]], disabled: locked,
+      change: value => run(() => save(['auth', 'mode'], value)) }),
     h('div', { className: 'dsh-wa-fields' }, field('auth', 'username', t('username')),
       secret(config.auth.passwordRef, t('password')))),
+    (config.auth.mode === 'page') && h('p', { className: 'dsh-wa-hint' }, t('pageModeHint')),
     section('tunnel', 'Cloudflare Tunnel', dot(tunnel),
       h('div', { className: 'dsh-wa-heading' },
         h(Caption, { title: t('connector'), description: managerDescription }),

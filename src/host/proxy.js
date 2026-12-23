@@ -53,13 +53,25 @@ export async function listenProxy({ host, port, upstreamOrigin, auth, origins })
     exchange.on('close', () => upstreams.delete(exchange))
     return exchange
   }
-  const challenge = { 'WWW-Authenticate': 'Basic realm="DSH", charset="UTF-8"', 'Cache-Control': 'no-store' }
+  // The Basic challenge is only correct in `basic` mode; sending it in `page`
+  // mode would make browsers pop their own credential dialog.
+  const challengeFor = () => auth.mode === 'page'
+    ? { 'Cache-Control': 'no-store' }
+    : { 'WWW-Authenticate': 'Basic realm="DSH", charset="UTF-8"', 'Cache-Control': 'no-store' }
   const server = createServer(async (req, res) => {
     try {
       if (!trusted(req, origins)) { res.writeHead(403, { 'Cache-Control': 'no-store' }).end('Forbidden'); return }
+      if (await auth.http(req, res)) return
+      if (res.destroyed) return
       const headers = await auth.headers(req)
       if (res.destroyed) return
-      if (!headers) { res.writeHead(401, challenge).end('Authentication required'); return }
+      if (!headers) {
+        // In page mode an HTML navigation is sent to the login form; everything
+        // else (API calls, assets) keeps a plain 401 so clients can react.
+        if (auth.redirectToLogin(req)) { res.writeHead(302, { Location: auth.loginLocation(req), 'Cache-Control': 'no-store' }).end(); return }
+        res.writeHead(401, challengeFor()).end('Authentication required')
+        return
+      }
       const pathname = new URL(req.url, 'http://proxy.invalid').pathname
       if (req.method === 'POST' && ['/api/settings/mutate', '/api/credentials/set'].includes(pathname)) {
         const write = { revoked: false, timer: undefined }
@@ -104,7 +116,7 @@ export async function listenProxy({ host, port, upstreamOrigin, auth, origins })
       if (!trusted(req, origins)) { reject('403 Forbidden'); return }
       const headers = await auth.headers(req)
       if (socket.destroyed) return
-      if (!headers) { reject('401 Unauthorized', challenge); return }
+      if (!headers) { reject('401 Unauthorized', challengeFor()); return }
       const exchange = upstream(req, headers, true)
       socket.on('close', () => exchange.destroy())
       exchange.on('upgrade', (response, peer, peerHead) => {

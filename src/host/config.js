@@ -9,8 +9,12 @@ export const Config = z.object({
   exposure: z.object({ enabled: z.boolean().default(true), host: z.string().default('127.0.0.1'), port: port(18430) }).default({}),
   auth: z.object({
     enabled: z.boolean().default(true),
+    // `basic` keeps the HTTP Basic challenge; `page` renders a login page and
+    // keeps visitors signed in with a signed session cookie.
+    mode: z.union([z.const('basic'), z.const('page')]).default('basic'),
     username: z.string().default('admin'),
     passwordRef: reference('DSH_WEB_GATEWAY_PASSWORD'),
+    sessionDays: z.natural().min(1).max(365).default(30),
   }).default({}),
   tunnel: z.object({
     enabled: z.boolean().default(false), mode: z.union(['quick', 'token']).default('quick'),
