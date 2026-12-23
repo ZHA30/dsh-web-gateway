@@ -137,3 +137,32 @@ test('throttling returns a retry hint after repeated failures', async t => {
   assert.equal(last.status, 429)
   assert.ok(Number(last.headers['retry-after']) > 0)
 })
+
+test('trustedHosts admits a proxy authority while keeping others rejected', async t => {
+  const { proxy } = await mounted(t, basicPolicy)
+  const authorization = `Basic ${Buffer.from('admin:secret').toString('base64')}`
+  const upstream = (host, extra = {}) => call(`${proxy.url}/`, { headers: { authorization, host, ...extra } })
+
+  // Without an allow-list entry the foreign Host is refused.
+  assert.equal((await upstream('dsh.example.com:6001')).status, 403)
+
+  // Re-open the listener with the public authority allowed.
+  await proxy.close()
+  const upstreamServer = createServer((req, res) => { res.setHeader('content-type', 'text/plain'); res.end('DSH') })
+  upstreamServer.listen(0, '127.0.0.1')
+  await once(upstreamServer, 'listening')
+  const { auth } = authentication(basicPolicy)
+  await auth.update(basicPolicy, true)
+  const reopened = await listenProxy({ host: '127.0.0.1', port: 0, upstreamOrigin: `http://127.0.0.1:${upstreamServer.address().port}`,
+    auth, origins: () => ['http://127.0.0.1:1'], trustedHosts: ['dsh.example.com:6001', 'https://pinned.example'] })
+  t.after(async () => { await reopened.close(); await auth.close(); await new Promise(resolve => upstreamServer.close(resolve)) })
+
+  assert.equal((await call(`${reopened.url}/`, { headers: { authorization, host: 'dsh.example.com:6001' } })).status, 200)
+  // Same hostname on a different port is a different authority.
+  assert.equal((await call(`${reopened.url}/`, { headers: { authorization, host: 'dsh.example.com:6002' } })).status, 403)
+  // A pinned scheme entry accepts its own origin but not the other scheme.
+  assert.equal((await call(`${reopened.url}/`, { headers: { authorization, host: 'pinned.example',
+    origin: 'https://pinned.example' } })).status, 200)
+  assert.equal((await call(`${reopened.url}/`, { headers: { authorization, host: 'pinned.example',
+    origin: 'http://pinned.example' } })).status, 403)
+})

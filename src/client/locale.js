@@ -30,6 +30,8 @@ export const messages = {
     "authenticationDesc": "要求访问者输入插件账号和密码",
     "tunnelDesc": "通过 Cloudflare 隧道远程访问 DSH",
     "hostDesc": "接收连接的 IPv4 或 IPv6 地址",
+    "trustedHosts": "允许的主机名",
+    "trustedHostsDesc": "反向代理或隧道转发时浏览器使用的地址，逗号分隔。示例：dsh.example.com:6001；留空则只信任上面的监听地址",
     "portDesc": "接收连接的端口（1–65535）",
     "usernameDesc": "用于登录插件入口",
     "passwordDesc": "两个插件入口共用此密码",

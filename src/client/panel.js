@@ -76,6 +76,13 @@ function Editor({ snapshot, runtime, save, credentials, retry, manage, t }) {
   return h('div', { className: 'dsh-wa-form' },
     section('exposure', t('entry'), dot(entry),
       h('div', { className: 'dsh-wa-fields' }, field('exposure', 'host', t('host')), field('exposure', 'port', t('port'), 'number')),
+      h('div', { className: 'dsh-wa-fields' }, h(Field, { label: t('trustedHosts'),
+        description: t('trustedHostsDesc'),
+        value: (config.exposure.trustedHosts ?? []).join(', '),
+        placeholder: 'dsh.example.com:6001',
+        disabled: locked, t,
+        commit: value => save(['exposure', 'trustedHosts'],
+          value.split(',').map(item => item.trim()).filter(Boolean)) })),
       entry?.error && h('p', { role: 'alert' }, entry.error)),
     h(Section, {
       title: t('authentication'),

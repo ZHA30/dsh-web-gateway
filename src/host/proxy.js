@@ -12,21 +12,95 @@ function clean(headers) {
   return result
 }
 
-export function trusted(req, origins) {
+/** Split a `Host` value into a lowercase hostname and its explicit port. */
+export function splitHost(value) {
+  const text = String(value).trim().toLowerCase()
+  if (text.startsWith('[')) {
+    const close = text.indexOf(']')
+    if (close === -1) return undefined
+    const hostname = text.slice(1, close)
+    const rest = text.slice(close + 1)
+    if (rest && !rest.startsWith(':')) return undefined
+    return { hostname, port: rest ? rest.slice(1) : '' }
+  }
+  const colon = text.lastIndexOf(':')
+  // A bare IPv6 literal without brackets has more than one colon; treat it as portless.
+  if (colon === -1 || text.indexOf(':') !== colon) return { hostname: text, port: '' }
+  return { hostname: text.slice(0, colon), port: text.slice(colon + 1) }
+}
+
+/**
+ * Parse one `trustedHosts` entry.
+ *
+ *   example.com            any port on that host
+ *   example.com:6001       exactly that host and port
+ *   https://example.com    HTTPS only, any port
+ *   https://example.com:6001 exactly that scheme, host and port
+ *
+ * Returns undefined for anything that is not a bare origin.
+ */
+export function parseTrustedHost(entry) {
+  if (typeof entry !== 'string') return undefined
+  const text = entry.trim()
+  if (!text) return undefined
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):\/\//i.exec(text)
+  const hasScheme = schemeMatch !== null
+  const body = hasScheme ? text.slice(schemeMatch[0].length) : text
+  const hasPort = /^\[[^\]]+\]:\d+$/.test(body) || /^[^:\[\]]+:\d+$/.test(body)
+  let url
+  try { url = new URL(hasScheme ? text : `http://${body}`) } catch { return undefined }
+  if (url.pathname !== '/' || url.search || url.hash || url.username || url.password) return undefined
+  const scheme = hasScheme ? schemeMatch[1].toLowerCase() : undefined
+  if (scheme !== undefined && scheme !== 'http' && scheme !== 'https') return undefined
+  return {
+    scheme,
+    hostname: url.hostname.toLowerCase(),
+    port: hasPort ? (url.port || defaultPort(url.protocol)) : undefined,
+  }
+}
+
+const defaultPort = protocol => protocol === 'https:' ? '443' : '80'
+
+export function parseTrustedHosts(entries) {
+  const parsed = []
+  for (const entry of entries ?? []) {
+    const value = parseTrustedHost(entry)
+    if (value !== undefined) parsed.push(value)
+  }
+  return parsed
+}
+
+function matchesTrustedHost(host, trusted, origin) {
+  const parsedHost = splitHost(host)
+  if (parsedHost === undefined) return false
+  const port = parsedHost.port || (origin === undefined ? '' : defaultPort(`${origin.protocol}`))
+  return trusted.some(entry => {
+    if (entry.hostname !== parsedHost.hostname) return false
+    if (entry.port !== undefined && entry.port !== port) return false
+    if (origin !== undefined && entry.scheme !== undefined && entry.scheme !== origin.protocol.slice(0, -1)) return false
+    return true
+  })
+}
+
+export function trusted(req, origins, trustedHosts = []) {
   if (req.headers['sec-fetch-site'] === 'cross-site' && !(req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document')) return false
   const host = req.headers.host
   if (typeof host !== 'string') return false
   const allowed = origins().filter(Boolean).map(value => new URL(value))
-  if (!allowed.some(value => value.host === host.toLowerCase())) return false
+  const extra = parseTrustedHosts(trustedHosts)
+  const hostOk = allowed.some(value => value.host === host.toLowerCase())
+    || matchesTrustedHost(host, extra)
+  if (!hostOk) return false
   const origin = req.headers.origin
   if (origin === undefined) return true
   try {
     const parsed = new URL(origin)
-    return origin === parsed.origin && allowed.some(value => value.origin === parsed.origin && value.host === host.toLowerCase())
+    return origin === parsed.origin && (allowed.some(value => value.origin === parsed.origin && value.host === host.toLowerCase())
+      || matchesTrustedHost(host, extra, parsed))
   } catch { return false }
 }
 
-export async function listenProxy({ host, port, upstreamOrigin, auth, origins }) {
+export async function listenProxy({ host, port, upstreamOrigin, auth, origins, trustedHosts = [] }) {
   const clients = new Set()
   const upstreams = new Map()
   const writes = new Map()
@@ -60,7 +134,7 @@ export async function listenProxy({ host, port, upstreamOrigin, auth, origins })
     : { 'WWW-Authenticate': 'Basic realm="DSH", charset="UTF-8"', 'Cache-Control': 'no-store' }
   const server = createServer(async (req, res) => {
     try {
-      if (!trusted(req, origins)) { res.writeHead(403, { 'Cache-Control': 'no-store' }).end('Forbidden'); return }
+      if (!trusted(req, origins, trustedHosts)) { res.writeHead(403, { 'Cache-Control': 'no-store' }).end('Forbidden'); return }
       if (await auth.http(req, res)) return
       if (res.destroyed) return
       const headers = await auth.headers(req)
@@ -113,7 +187,7 @@ export async function listenProxy({ host, port, upstreamOrigin, auth, origins })
       socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n${Object.entries(headers).map(([key, value]) => `${key}: ${value}\r\n`).join('')}\r\n`)
     }
     try {
-      if (!trusted(req, origins)) { reject('403 Forbidden'); return }
+      if (!trusted(req, origins, trustedHosts)) { reject('403 Forbidden'); return }
       const headers = await auth.headers(req)
       if (socket.destroyed) return
       if (!headers) { reject('401 Unauthorized', challengeFor()); return }

@@ -73,7 +73,8 @@ export async function apply(ctx, config) {
       if (next.exposure.enabled && !stopped) {
         try {
           const url = `http://${urlHost(next.exposure.host)}:${next.exposure.port}`
-          exposure = await listenProxy({ ...next.exposure, upstreamOrigin: ctx.webServer.getOrigin(), auth, origins: () => [url] })
+          exposure = await listenProxy({ ...next.exposure, upstreamOrigin: ctx.webServer.getOrigin(), auth, origins: () => [url],
+            trustedHosts: next.exposure.trustedHosts })
           state.exposure = { phase: 'listening', url: exposure.url }
         } catch (error) { state.exposure = { phase: 'error', error: message(error) } }
       }
@@ -98,7 +99,7 @@ export async function apply(ctx, config) {
         controller.signal.throwIfAborted()
         if (next.tunnel.mode === 'token' && !token) throw Object.assign(new Error('请先配置 Cloudflare Tunnel token'), { localeKey: 'missingTunnelToken' })
         tunnelListener = await listenProxy({ host: '127.0.0.1', port: next.tunnel.mode === 'quick' ? 0 : next.tunnel.originPort, upstreamOrigin: ctx.webServer.getOrigin(), auth,
-          origins: () => [tunnelListener?.url, publicUrl] })
+          origins: () => [tunnelListener?.url, publicUrl], trustedHosts: next.exposure.trustedHosts })
         controller.signal.throwIfAborted()
         state.tunnel = { phase: 'starting', originUrl: tunnelListener.url }
         const installed = await managedStatus()

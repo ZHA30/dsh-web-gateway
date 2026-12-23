@@ -8,6 +8,30 @@ Access DeepSeek Harness Desktop or Web through a local HTTP listener or Cloudfla
 > [!WARNING]
 > Both entries grant full DSH owner access, require no sign-in when access control is off, and should use HTTPS or a trusted network because the local listener uses plain HTTP. The login page submits the password over the same plain-HTTP listener, so terminate TLS in front of it.
 
+## Behind a reverse proxy or tunnel
+
+The listener only accepts the authority it binds to, so a proxy that forwards the
+browser's original `Host` (frp `type = "http"`, nginx, Caddy, Cloudflare Tunnel with a
+custom hostname) is refused with `403 Forbidden`. Name the public authority in
+`exposure.trustedHosts`, or in **Settings → Web Gateway → Allowed hostnames**:
+
+```yaml
+- id: web-gateway
+  config:
+    exposure:
+      host: 127.0.0.1
+      port: 18430
+      trustedHosts:
+        - dsh.example.com:6001   # exactly this host and port
+        - dsh.example.net        # any port on this host
+        - https://pinned.example # this scheme only, any port
+```
+
+Entries accept a bare `host`, `host:port`, or a scheme-prefixed `http(s)://host[:port]`.
+Leaving the list empty trusts only the listen address, which keeps DNS-rebinding
+protection intact. A malformed entry is rejected when the configuration loads and is
+reported in the settings panel instead of silently denying every request.
+
 ## Install from GitHub
 
 Run `dsh plugin --profile <profile> add github:ZHA30/dsh-web-gateway#<commit-sha>` with a trusted commit from v0.3.1 or later. If pnpm requests build approval, add the exact key it prints to `allowBuilds` in the profile’s `pnpm-workspace.yaml` and retry.
