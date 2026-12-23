@@ -1,16 +1,32 @@
 import { isIP } from 'node:net'
 import z from '@deepseek-ai/schemastery'
-import { urlHost } from './proxy.js'
+import { urlHost, parseTrustedHost } from './proxy.js'
 
 const port = fallback => z.natural().min(1).max(65535).default(fallback)
 const reference = fallback => z.string().pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).default(fallback)
 export const Config = z.object({
   enabled: z.boolean().default(true),
-  exposure: z.object({ enabled: z.boolean().default(true), host: z.string().default('127.0.0.1'), port: port(18430) }).default({}),
+  exposure: z.object({
+    enabled: z.boolean().default(true),
+    host: z.string().default('127.0.0.1'),
+    port: port(18430),
+    // Extra authorities this listener accepts, for use behind a reverse proxy or
+    // tunnel that preserves the public Host. Empty by default: only the listener
+    // address is trusted, which keeps DNS-rebinding protection intact.
+    trustedHosts: z.array(z.string()).default([]),
+    // Mark session cookies `Secure` even when the forwarded protocol header says
+    // otherwise. A tunnel hop (frp, some CDNs) may rewrite `X-Forwarded-Proto`
+    // to `http`, which would otherwise downgrade the cookie.
+    secureCookies: z.boolean().default(false),
+  }).default({}),
   auth: z.object({
     enabled: z.boolean().default(true),
+    // `basic` keeps the HTTP Basic challenge; `page` renders a login page and
+    // keeps visitors signed in with a signed session cookie.
+    mode: z.union([z.const('basic'), z.const('page')]).default('basic'),
     username: z.string().default('admin'),
     passwordRef: reference('DSH_WEB_GATEWAY_PASSWORD'),
+    sessionDays: z.natural().min(1).max(365).default(30),
   }).default({}),
   tunnel: z.object({
     enabled: z.boolean().default(false), mode: z.union(['quick', 'token']).default('quick'),
@@ -26,6 +42,9 @@ export function validate(config) {
     throw new Error('绑定地址必须是具体的 IPv4 或 IPv6 地址')
   }
   if (!config.auth.username.trim() || config.auth.username.includes(':')) throw new Error('账号不能为空或包含冒号')
+  for (const entry of config.exposure.trustedHosts ?? []) {
+    if (parseTrustedHost(entry) === undefined) throw new Error(`信任的主机名不合法：${entry}`)
+  }
   if (config.tunnel.enabled && config.tunnel.mode === 'token' && config.exposure.enabled && host === '127.0.0.1' && port === config.tunnel.originPort) {
     throw new Error('网页入口与 Tunnel 源站不能占用同一端口')
   }

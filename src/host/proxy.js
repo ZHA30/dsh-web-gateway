@@ -1,6 +1,7 @@
 import { createServer, request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { directoryBrowserPath } from './directory-browser.js'
+import { LOGIN_PATH } from './auth.js'
 
 const HOP_HEADERS = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']
 export const urlHost = host => host.includes(':') ? `[${host}]` : host
@@ -12,21 +13,119 @@ function clean(headers) {
   return result
 }
 
-export function trusted(req, origins) {
+/** Split a `Host` value into a lowercase hostname and its explicit port. */
+export function splitHost(value) {
+  const text = String(value).trim().toLowerCase()
+  if (text.startsWith('[')) {
+    const close = text.indexOf(']')
+    if (close === -1) return undefined
+    const hostname = text.slice(1, close)
+    const rest = text.slice(close + 1)
+    if (rest && !rest.startsWith(':')) return undefined
+    return { hostname, port: rest ? rest.slice(1) : '' }
+  }
+  const colon = text.lastIndexOf(':')
+  // A bare IPv6 literal without brackets has more than one colon; treat it as portless.
+  if (colon === -1 || text.indexOf(':') !== colon) return { hostname: text, port: '' }
+  return { hostname: text.slice(0, colon), port: text.slice(colon + 1) }
+}
+
+/**
+ * Parse one `trustedHosts` entry.
+ *
+ *   example.com            any port on that host
+ *   example.com:6001       exactly that host and port
+ *   https://example.com    HTTPS only, any port
+ *   https://example.com:6001 exactly that scheme, host and port
+ *
+ * Returns undefined for anything that is not a bare origin.
+ */
+export function parseTrustedHost(entry) {
+  if (typeof entry !== 'string') return undefined
+  const text = entry.trim()
+  if (!text) return undefined
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):\/\//i.exec(text)
+  const hasScheme = schemeMatch !== null
+  const body = hasScheme ? text.slice(schemeMatch[0].length) : text
+  const hasPort = /^\[[^\]]+\]:\d+$/.test(body) || /^[^:\[\]]+:\d+$/.test(body)
+  let url
+  try { url = new URL(hasScheme ? text : `http://${body}`) } catch { return undefined }
+  if (url.pathname !== '/' || url.search || url.hash || url.username || url.password) return undefined
+  const scheme = hasScheme ? schemeMatch[1].toLowerCase() : undefined
+  if (scheme !== undefined && scheme !== 'http' && scheme !== 'https') return undefined
+  return {
+    scheme,
+    hostname: url.hostname.toLowerCase(),
+    port: hasPort ? (url.port || defaultPort(url.protocol)) : undefined,
+  }
+}
+
+const defaultPort = protocol => protocol === 'https:' ? '443' : '80'
+
+export function parseTrustedHosts(entries) {
+  const parsed = []
+  for (const entry of entries ?? []) {
+    const value = parseTrustedHost(entry)
+    if (value !== undefined) parsed.push(value)
+  }
+  return parsed
+}
+
+/** Does one allow-list entry cover this authority? */
+function entryMatches(entry, hostname, port, scheme) {
+  if (entry.hostname !== hostname) return false
+  if (entry.port !== undefined && entry.port !== port) return false
+  // A pinned scheme constrains the Origin header only: a raw Host carries no scheme.
+  if (scheme !== undefined && entry.scheme !== undefined && entry.scheme !== scheme) return false
+  return true
+}
+
+/** Match a raw `Host` value. A Host without a port matches any port. */
+function matchesHost(host, trusted) {
+  const parsedHost = splitHost(host)
+  if (parsedHost === undefined) return false
+  return trusted.some(entry => entryMatches(entry, parsedHost.hostname, parsedHost.port, undefined))
+}
+
+/** A request with an `Origin` header must be same-origin with its `Host`. */
+function sameAuthority(host, origin) {
+  const parsedHost = splitHost(host)
+  if (parsedHost === undefined) return false
+  const port = origin.port || defaultPort(origin.protocol)
+  if (parsedHost.hostname !== origin.hostname.toLowerCase()) return false
+  // A proxy may forward a portless Host for a non-default public port.
+  if (parsedHost.port === '') return true
+  return parsedHost.port === port
+}
+
+function matchesOrigin(origin, trusted) {
+  const port = origin.port || defaultPort(origin.protocol)
+  const scheme = origin.protocol.slice(0, -1).toLowerCase()
+  return trusted.some(entry => entryMatches(entry, origin.hostname.toLowerCase(), port, scheme))
+}
+
+export function trusted(req, origins, trustedHosts = [], options = {}) {
   if (req.headers['sec-fetch-site'] === 'cross-site' && !(req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document')) return false
   const host = req.headers.host
   if (typeof host !== 'string') return false
   const allowed = origins().filter(Boolean).map(value => new URL(value))
-  if (!allowed.some(value => value.host === host.toLowerCase())) return false
+  const extra = parseTrustedHosts(trustedHosts)
+  if (!allowed.some(value => value.host === host.toLowerCase()) && !matchesHost(host, extra)) return false
   const origin = req.headers.origin
   if (origin === undefined) return true
-  try {
-    const parsed = new URL(origin)
-    return origin === parsed.origin && allowed.some(value => value.origin === parsed.origin && value.host === host.toLowerCase())
-  } catch { return false }
+  // The sign-in POST carries its own proof, so it does not depend on an Origin
+  // value that a browser may serialize as `null`.
+  if (origin === 'null' && options.allowOpaqueOrigin === true) return true
+  let parsed
+  try { parsed = new URL(origin) } catch { return false }
+  if (origin !== parsed.origin) return false
+  // Reject a cross-origin request even when its authority is itself allow-listed.
+  if (!sameAuthority(host, parsed)) return false
+  return allowed.some(value => value.origin === origin && value.host === host.toLowerCase())
+    || matchesOrigin(parsed, extra)
 }
 
-export async function listenProxy({ host, port, upstreamOrigin, auth, origins }) {
+export async function listenProxy({ host, port, upstreamOrigin, auth, origins, trustedHosts = [] }) {
   const clients = new Set()
   const upstreams = new Map()
   const writes = new Map()
@@ -53,13 +152,26 @@ export async function listenProxy({ host, port, upstreamOrigin, auth, origins })
     exchange.on('close', () => upstreams.delete(exchange))
     return exchange
   }
-  const challenge = { 'WWW-Authenticate': 'Basic realm="DSH", charset="UTF-8"', 'Cache-Control': 'no-store' }
+  // The Basic challenge is only correct in `basic` mode; sending it in `page`
+  // mode would make browsers pop their own credential dialog.
+  const challengeFor = () => auth.mode === 'page'
+    ? { 'Cache-Control': 'no-store' }
+    : { 'WWW-Authenticate': 'Basic realm="DSH", charset="UTF-8"', 'Cache-Control': 'no-store' }
   const server = createServer(async (req, res) => {
     try {
-      if (!trusted(req, origins)) { res.writeHead(403, { 'Cache-Control': 'no-store' }).end('Forbidden'); return }
+      const loginPost = req.method === 'POST' && new URL(req.url, 'http://proxy.invalid').pathname === LOGIN_PATH
+      if (!trusted(req, origins, trustedHosts, { allowOpaqueOrigin: loginPost })) { res.writeHead(403, { 'Cache-Control': 'no-store' }).end('Forbidden'); return }
+      if (await auth.http(req, res)) return
+      if (res.destroyed) return
       const headers = await auth.headers(req)
       if (res.destroyed) return
-      if (!headers) { res.writeHead(401, challenge).end('Authentication required'); return }
+      if (!headers) {
+        // In page mode an HTML navigation is sent to the login form; everything
+        // else (API calls, assets) keeps a plain 401 so clients can react.
+        if (auth.redirectToLogin(req)) { res.writeHead(302, { Location: auth.loginLocation(req), 'Cache-Control': 'no-store' }).end(); return }
+        res.writeHead(401, challengeFor()).end('Authentication required')
+        return
+      }
       const pathname = new URL(req.url, 'http://proxy.invalid').pathname
       if (req.method === 'POST' && ['/api/settings/mutate', '/api/credentials/set'].includes(pathname)) {
         const write = { revoked: false, timer: undefined }
@@ -101,10 +213,14 @@ export async function listenProxy({ host, port, upstreamOrigin, auth, origins })
       socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n${Object.entries(headers).map(([key, value]) => `${key}: ${value}\r\n`).join('')}\r\n`)
     }
     try {
-      if (!trusted(req, origins)) { reject('403 Forbidden'); return }
+      // A WebSocket upgrade from a signed-in browser is authenticated by its session
+      // cookie, so an opaque Origin must not block it: the upgrade carries no form
+      // and cannot be replayed by a third-party page, which never holds the cookie
+      // (SameSite=Lax is not sent on cross-site subresource requests).
+      if (!trusted(req, origins, trustedHosts, { allowOpaqueOrigin: auth.mode === 'page' })) { reject('403 Forbidden'); return }
       const headers = await auth.headers(req)
       if (socket.destroyed) return
-      if (!headers) { reject('401 Unauthorized', challenge); return }
+      if (!headers) { reject('401 Unauthorized', challengeFor()); return }
       const exchange = upstream(req, headers, true)
       socket.on('close', () => exchange.destroy())
       exchange.on('upgrade', (response, peer, peerHead) => {
