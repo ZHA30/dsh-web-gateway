@@ -70,16 +70,37 @@ export function parseTrustedHosts(entries) {
   return parsed
 }
 
-function matchesTrustedHost(host, trusted, origin) {
+/** Does one allow-list entry cover this authority? */
+function entryMatches(entry, hostname, port, scheme) {
+  if (entry.hostname !== hostname) return false
+  if (entry.port !== undefined && entry.port !== port) return false
+  // A pinned scheme constrains the Origin header only: a raw Host carries no scheme.
+  if (scheme !== undefined && entry.scheme !== undefined && entry.scheme !== scheme) return false
+  return true
+}
+
+/** Match a raw `Host` value. A Host without a port matches any port. */
+function matchesHost(host, trusted) {
   const parsedHost = splitHost(host)
   if (parsedHost === undefined) return false
-  const port = parsedHost.port || (origin === undefined ? '' : defaultPort(`${origin.protocol}`))
-  return trusted.some(entry => {
-    if (entry.hostname !== parsedHost.hostname) return false
-    if (entry.port !== undefined && entry.port !== port) return false
-    if (origin !== undefined && entry.scheme !== undefined && entry.scheme !== origin.protocol.slice(0, -1)) return false
-    return true
-  })
+  return trusted.some(entry => entryMatches(entry, parsedHost.hostname, parsedHost.port, undefined))
+}
+
+/** A request with an `Origin` header must be same-origin with its `Host`. */
+function sameAuthority(host, origin) {
+  const parsedHost = splitHost(host)
+  if (parsedHost === undefined) return false
+  const port = origin.port || defaultPort(origin.protocol)
+  if (parsedHost.hostname !== origin.hostname.toLowerCase()) return false
+  // A proxy may forward a portless Host for a non-default public port.
+  if (parsedHost.port === '') return true
+  return parsedHost.port === port
+}
+
+function matchesOrigin(origin, trusted) {
+  const port = origin.port || defaultPort(origin.protocol)
+  const scheme = origin.protocol.slice(0, -1).toLowerCase()
+  return trusted.some(entry => entryMatches(entry, origin.hostname.toLowerCase(), port, scheme))
 }
 
 export function trusted(req, origins, trustedHosts = []) {
@@ -88,16 +109,16 @@ export function trusted(req, origins, trustedHosts = []) {
   if (typeof host !== 'string') return false
   const allowed = origins().filter(Boolean).map(value => new URL(value))
   const extra = parseTrustedHosts(trustedHosts)
-  const hostOk = allowed.some(value => value.host === host.toLowerCase())
-    || matchesTrustedHost(host, extra)
-  if (!hostOk) return false
+  if (!allowed.some(value => value.host === host.toLowerCase()) && !matchesHost(host, extra)) return false
   const origin = req.headers.origin
   if (origin === undefined) return true
-  try {
-    const parsed = new URL(origin)
-    return origin === parsed.origin && (allowed.some(value => value.origin === parsed.origin && value.host === host.toLowerCase())
-      || matchesTrustedHost(host, extra, parsed))
-  } catch { return false }
+  let parsed
+  try { parsed = new URL(origin) } catch { return false }
+  if (origin !== parsed.origin) return false
+  // Reject a cross-origin request even when its authority is itself allow-listed.
+  if (!sameAuthority(host, parsed)) return false
+  return allowed.some(value => value.origin === origin && value.host === host.toLowerCase())
+    || matchesOrigin(parsed, extra)
 }
 
 export async function listenProxy({ host, port, upstreamOrigin, auth, origins, trustedHosts = [] }) {
