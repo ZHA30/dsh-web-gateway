@@ -1,6 +1,7 @@
 import { createServer, request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { directoryBrowserPath } from './directory-browser.js'
+import { LOGIN_PATH } from './auth.js'
 
 const HOP_HEADERS = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']
 export const urlHost = host => host.includes(':') ? `[${host}]` : host
@@ -103,7 +104,7 @@ function matchesOrigin(origin, trusted) {
   return trusted.some(entry => entryMatches(entry, origin.hostname.toLowerCase(), port, scheme))
 }
 
-export function trusted(req, origins, trustedHosts = []) {
+export function trusted(req, origins, trustedHosts = [], options = {}) {
   if (req.headers['sec-fetch-site'] === 'cross-site' && !(req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document')) return false
   const host = req.headers.host
   if (typeof host !== 'string') return false
@@ -112,6 +113,9 @@ export function trusted(req, origins, trustedHosts = []) {
   if (!allowed.some(value => value.host === host.toLowerCase()) && !matchesHost(host, extra)) return false
   const origin = req.headers.origin
   if (origin === undefined) return true
+  // The sign-in POST carries its own proof, so it does not depend on an Origin
+  // value that a browser may serialize as `null`.
+  if (origin === 'null' && options.allowOpaqueOrigin === true) return true
   let parsed
   try { parsed = new URL(origin) } catch { return false }
   if (origin !== parsed.origin) return false
@@ -155,7 +159,8 @@ export async function listenProxy({ host, port, upstreamOrigin, auth, origins, t
     : { 'WWW-Authenticate': 'Basic realm="DSH", charset="UTF-8"', 'Cache-Control': 'no-store' }
   const server = createServer(async (req, res) => {
     try {
-      if (!trusted(req, origins, trustedHosts)) { res.writeHead(403, { 'Cache-Control': 'no-store' }).end('Forbidden'); return }
+      const loginPost = req.method === 'POST' && new URL(req.url, 'http://proxy.invalid').pathname === LOGIN_PATH
+      if (!trusted(req, origins, trustedHosts, { allowOpaqueOrigin: loginPost })) { res.writeHead(403, { 'Cache-Control': 'no-store' }).end('Forbidden'); return }
       if (await auth.http(req, res)) return
       if (res.destroyed) return
       const headers = await auth.headers(req)
@@ -208,7 +213,11 @@ export async function listenProxy({ host, port, upstreamOrigin, auth, origins, t
       socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n${Object.entries(headers).map(([key, value]) => `${key}: ${value}\r\n`).join('')}\r\n`)
     }
     try {
-      if (!trusted(req, origins, trustedHosts)) { reject('403 Forbidden'); return }
+      // A WebSocket upgrade from a signed-in browser is authenticated by its session
+      // cookie, so an opaque Origin must not block it: the upgrade carries no form
+      // and cannot be replayed by a third-party page, which never holds the cookie
+      // (SameSite=Lax is not sent on cross-site subresource requests).
+      if (!trusted(req, origins, trustedHosts, { allowOpaqueOrigin: auth.mode === 'page' })) { reject('403 Forbidden'); return }
       const headers = await auth.headers(req)
       if (socket.destroyed) return
       if (!headers) { reject('401 Unauthorized', challengeFor()); return }

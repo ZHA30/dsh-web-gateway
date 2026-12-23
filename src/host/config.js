@@ -14,6 +14,10 @@ export const Config = z.object({
     // tunnel that preserves the public Host. Empty by default: only the listener
     // address is trusted, which keeps DNS-rebinding protection intact.
     trustedHosts: z.array(z.string()).default([]),
+    // Mark session cookies `Secure` even when the forwarded protocol header says
+    // otherwise. A tunnel hop (frp, some CDNs) may rewrite `X-Forwarded-Proto`
+    // to `http`, which would otherwise downgrade the cookie.
+    secureCookies: z.boolean().default(false),
   }).default({}),
   auth: z.object({
     enabled: z.boolean().default(true),

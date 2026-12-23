@@ -15,6 +15,7 @@ const strings = {
     wrong: 'Incorrect username or password.',
     throttled: seconds => `Too many failed attempts. Try again in ${seconds}s.`,
     malformed: 'Malformed request.',
+    stale: 'This page expired. Reload the sign-in page and try again.',
   },
   zh: {
     title: '登录',
@@ -26,13 +27,14 @@ const strings = {
     wrong: '用户名或密码不正确。',
     throttled: seconds => `失败次数过多，请 ${seconds} 秒后再试。`,
     malformed: '请求格式不正确。',
+    stale: '页面已过期，请刷新登录页后重试。',
   },
 }
 
 const pickLanguage = acceptLanguage =>
   typeof acceptLanguage === 'string' && /(^|,)\s*zh/i.test(acceptLanguage) ? 'zh' : 'en'
 
-export function loginDocument({ title, acceptLanguage, action, next, error, retryAfter }) {
+export function loginDocument({ title, acceptLanguage, action, next, csrf, error, retryAfter }) {
   const language = pickLanguage(acceptLanguage)
   const text = strings[language]
   const heading = title ? `${text.title} · ${title}` : text.title
@@ -72,6 +74,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
   <label for="password">${escape(text.password)}</label>
   <input id="password" name="password" type="password" autocomplete="current-password" required>
   <input type="hidden" name="next" value="${escape(next)}">
+  ${csrf ? `<input type="hidden" name="csrf" value="${escape(csrf)}">` : ''}
   <button type="submit"${retryAfter ? ' disabled' : ''}>${escape(retryAfter ? text.retry(retryAfter) : text.submit)}</button>
   <div class="foot">dsh-web-gateway</div>
 </form>

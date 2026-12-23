@@ -58,7 +58,8 @@ export async function apply(ctx, config) {
     const next = effectiveConfig()
     const identity = fingerprint([next.auth, next.exposure.enabled || next.tunnel.enabled])
     if (identity !== authKey) {
-      await auth.update(next.auth, next.exposure.enabled || next.tunnel.enabled)
+      await auth.update({ ...next.auth, secureCookies: next.exposure.secureCookies === true },
+        next.exposure.enabled || next.tunnel.enabled)
       authKey = identity
     }
     state.auth = { passwordConfigured: Boolean((await ctx.credentials.resolve(next.auth.passwordRef))?.value),

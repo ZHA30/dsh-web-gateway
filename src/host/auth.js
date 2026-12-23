@@ -127,6 +127,36 @@ export function createAuth(ctx, initial, disconnect) {
 
   const pageMode = () => config.mode === 'page'
 
+  /**
+   * Sign-in form token. It proves the POST came from a document this gateway
+   * rendered, which keeps CSRF protection independent of the `Origin` header --
+   * a browser may serialize that header as `null` for reasons the gateway cannot see.
+   */
+  const FORM_TOKEN_TTL_MS = 10 * 60 * 1000
+
+  async function issueFormToken() {
+    const key = await sessionKey()
+    if (!key) return undefined
+    const body = BASE64URL(JSON.stringify({ exp: Date.now() + FORM_TOKEN_TTL_MS, nonce: BASE64URL(randomBytes(9)) }))
+    return `f1.${body}.${BASE64URL(createHmac('sha256', key).update(body).digest())}`
+  }
+
+  async function verifyFormToken(value) {
+    if (typeof value !== 'string') return false
+    const parts = value.split('.')
+    if (parts.length !== 3 || parts[0] !== 'f1') return false
+    const [, body, signature] = parts
+    const key = await sessionKey()
+    if (!key) return false
+    const expected = createHmac('sha256', key).update(body).digest()
+    const actual = Buffer.from(signature.replaceAll('-', '+').replaceAll('_', '/'), 'base64')
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return false
+    try {
+      const payload = JSON.parse(Buffer.from(body.replaceAll('-', '+').replaceAll('_', '/'), 'base64').toString('utf8'))
+      return typeof payload.exp === 'number' && payload.exp > Date.now()
+    } catch { return false }
+  }
+
   function failureWait(ip) {
     const entry = failures.get(ip)
     if (!entry) return 0
@@ -155,16 +185,18 @@ export function createAuth(ctx, initial, disconnect) {
 
   function sessionCookie(req, value) {
     const parts = [`${SESSION_COOKIE}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${sessionDays() * 24 * 60 * 60}`]
-    if (req.socket?.encrypted || String(req.headers['x-forwarded-proto'] ?? '').toLowerCase() === 'https') parts.push('Secure')
+    const forwardedSecure = String(req.headers['x-forwarded-proto'] ?? '').toLowerCase() === 'https'
+    if (config.secureCookies === true || req.socket?.encrypted || forwardedSecure) parts.push('Secure')
     return parts.join('; ')
   }
 
-  function loginPage(req, { error, retryAfter, next } = {}) {
+  async function loginPage(req, { error, retryAfter, next } = {}) {
     return loginDocument({
       title: config.title,
       acceptLanguage: req.headers['accept-language'],
       action: LOGIN_PATH,
       next: safeNext(next, safeNext(req.url, '/')),
+      csrf: await issueFormToken(),
       error,
       retryAfter,
     })
@@ -215,7 +247,7 @@ export function createAuth(ctx, initial, disconnect) {
             res.writeHead(302, { Location: safeNext(url.searchParams.get('next'), '/'), 'Cache-Control': 'no-store' }).end()
             return true
           }
-          sendHtml(res, 200, loginPage(req, { next: url.searchParams.get('next') }))
+          sendHtml(res, 200, await loginPage(req, { next: url.searchParams.get('next') }))
           return true
         }
         if (req.method !== 'POST') {
@@ -225,13 +257,20 @@ export function createAuth(ctx, initial, disconnect) {
         const ip = clientAddress(req)
         const wait = failureWait(ip)
         if (wait) {
-          sendHtml(res, 429, loginPage(req, { retryAfter: wait, error: loginStrings(req.headers['accept-language']).throttled(wait) }),
+          sendHtml(res, 429, await loginPage(req, { retryAfter: wait, error: loginStrings(req.headers['accept-language']).throttled(wait) }),
             { 'Retry-After': String(wait) })
           return true
         }
         let form
         try { form = new URLSearchParams(await readBody(req)) } catch {
-          sendHtml(res, 400, loginPage(req, { error: loginStrings(req.headers['accept-language']).malformed }))
+          sendHtml(res, 400, await loginPage(req, { error: loginStrings(req.headers['accept-language']).malformed }))
+          return true
+        }
+        if (!await verifyFormToken(form.get('csrf'))) {
+          sendHtml(res, 403, await loginPage(req, {
+            next: form.get('next'),
+            error: loginStrings(req.headers['accept-language']).stale,
+          }))
           return true
         }
         const credential = await ctx.credentials.resolve(config.passwordRef)
@@ -242,13 +281,13 @@ export function createAuth(ctx, initial, disconnect) {
           && sameDigest(password, credential.value)
         if (!allowed) {
           noteFailure(ip)
-          sendHtml(res, 401, loginPage(req, { next: form.get('next'), error: loginStrings(req.headers['accept-language']).wrong }))
+          sendHtml(res, 401, await loginPage(req, { next: form.get('next'), error: loginStrings(req.headers['accept-language']).wrong }))
           return true
         }
         failures.delete(ip)
         const session = await issueSession()
         if (!session) {
-          sendHtml(res, 500, loginPage(req, { next: form.get('next'), error: loginStrings(req.headers['accept-language']).wrong }))
+          sendHtml(res, 500, await loginPage(req, { next: form.get('next'), error: loginStrings(req.headers['accept-language']).wrong }))
           return true
         }
         res.writeHead(302, {
