@@ -5,6 +5,7 @@ import { urlHost } from './proxy.js'
 const port = fallback => z.natural().min(1).max(65535).default(fallback)
 const reference = fallback => z.string().pattern(/^[A-Za-z_][A-Za-z0-9_]*$/).default(fallback)
 export const Config = z.object({
+  // Honor legacy disabled profiles; new enablement belongs to the DSH plugin manager.
   enabled: z.boolean().default(true),
   exposure: z.object({ enabled: z.boolean().default(true), host: z.string().default('127.0.0.1'), port: port(18430) }).default({}),
   auth: z.object({

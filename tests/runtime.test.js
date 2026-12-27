@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
-import { createServer as createHttpServer } from 'node:http'
+import { createServer as createHttpServer, request as httpRequest } from 'node:http'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import { Context } from '@deepseek-ai/cordis'
+import { ROUTE_HEADER, ROUTE_PATH } from '../src/route-check.js'
 import { AUTH_HEADER } from '../src/host/auth.js'
 import { apply, Config } from '../src/host/index.js'
 
@@ -49,15 +50,25 @@ async function runtime(t, overrides = {}, source = "console.error(`https://runti
   const listeners = new Map()
   const pickerContext = new Context()
   let authenticate
+  const credentialReads = []
   let dispose
   const peer = { id: 'gateway', dispose: async () => {} }
   const ctx = { fiber: {}, isolate: name => pickerContext.isolate(name), logger: { warn: error => { throw new Error(error) } },
-    credentials: { resolve: async () => ({ value: 'password' }) },
+    credentials: {
+      resolve: async ref => { credentialReads.push(ref); return { value: 'password' } },
+      describe: async ref => ({ configured: true, source: ref.endsWith('PASSWORD') ? 'env' : 'file',
+        writable: !ref.endsWith('PASSWORD'), masked: 'do-not-return-preview' }),
+    },
     webServer: { getOrigin: () => `http://127.0.0.1:${upstream.address().port}` },
     connection: { createPeer: () => peer, authentication: { register: provider => { authenticate = provider.authenticate; return async () => {} } }, fetch: { register: route => routes.set(route.path, route) } },
     on: (name, callback) => listeners.set(name, callback), effect: callback => { dispose = callback() } }
+  async function unload() {
+    const close = dispose
+    dispose = undefined
+    await close?.()
+  }
   t.after(async () => {
-    await dispose?.()
+    await unload()
     await pickerContext.fiber.dispose()
     await new Promise(resolve => upstream.close(resolve))
     await rm(directory, { recursive: true, force: true })
@@ -68,7 +79,7 @@ async function runtime(t, overrides = {}, source = "console.error(`https://runti
     const response = await routes.get(`/api/${endpoint}`).fetch(new Request(`http://localhost/api/${endpoint}`, { method: 'POST', body: JSON.stringify({ type: 'client-request', rpcId: 'test', method: endpoint }) }))
     return (await response.json()).result.value
   }
-  return { directory, listeners, gatewayPeer: () => gatewayPeer, upstreamUrl: ctx.webServer.getOrigin(), call, update: async mutate => { config = mutate(config); await listeners.get('loader/volatile-update')() }, config: () => config }
+  return { directory, listeners, unload, credentialReads, gatewayPeer: () => gatewayPeer, upstreamUrl: ctx.webServer.getOrigin(), call, update: async mutate => { config = mutate(config); await listeners.get('loader/volatile-update')() }, config: () => config }
 }
 
 test('local listener is independent of a connected tunnel and both shut down', async t => {
@@ -166,4 +177,80 @@ test('both gateway listeners use the in-app host directory browser', async t => 
     method: 'POST', headers: { [AUTH_HEADER]: 'external' },
   })
   assert.equal(direct.status, 403)
+})
+
+test('legacy paused configuration stays closed without changing entry switches', async t => {
+  const { call, update, config, upstreamUrl } = await runtime(t)
+  await update(value => ({ ...value, exposure: { ...value.exposure, enabled: true } }))
+  const started = await waitFor(() => call('status'), value => value.tunnel.phase === 'connected')
+  await update(value => ({ ...value, enabled: false }))
+  await waitFor(() => call('status'), value => value.exposure.phase === 'stopped' && value.tunnel.phase === 'stopped')
+  await assert.rejects(fetch(started.exposure.url))
+  await assert.rejects(fetch(started.tunnel.originUrl))
+  assert.equal(await (await fetch(upstreamUrl)).text(), 'DSH')
+  assert.equal(config().exposure.enabled, true)
+  assert.equal(config().tunnel.enabled, true)
+  await update(value => ({ ...value, enabled: true }))
+  const resumed = await waitFor(() => call('status'), value => value.tunnel.phase === 'connected')
+  assert.equal(resumed.exposure.url, started.exposure.url)
+  assert.equal((await fetch(resumed.exposure.url)).status, 401)
+})
+
+
+test('unloading the plugin closes both running entries without stopping the Host', async t => {
+  const { call, update, unload, upstreamUrl } = await runtime(t)
+  await update(value => ({ ...value, exposure: { ...value.exposure, enabled: true } }))
+  const ready = await waitFor(() => call('status'), value => value.tunnel.phase === 'connected')
+  await unload()
+  await assert.rejects(fetch(ready.exposure.url))
+  await assert.rejects(fetch(ready.tunnel.originUrl))
+  assert.equal(await (await fetch(upstreamUrl)).text(), 'DSH')
+})
+
+
+test('credential status describes sources and write availability without reading or returning secret values', async t => {
+  const { call, credentialReads } = await runtime(t, { enabled: false })
+  const state = await call('status')
+  assert.deepEqual(state.auth, {
+    password: { configured: true, source: 'env', writable: false },
+    token: { configured: true, source: 'file', writable: true },
+  })
+  assert.deepEqual(credentialReads, [])
+})
+
+test('only the connected fixed hostname returns its own public route marker without auth', async t => {
+  const host = 'gateway.example.test'
+  const { call, update, credentialReads } = await runtime(t, { mode: 'token', publicHostname: host })
+  const connected = await waitFor(() => call('status'), state => state.tunnel.phase === 'connected')
+  assert.equal(connected.tunnel.publicUrl, `https://${host}`)
+  assert.ok(connected.tunnel.routeMarker)
+  function hit(path, hostname, method = 'GET') {
+    return new Promise((resolve, reject) => {
+      const req = httpRequest(new URL(path, connected.tunnel.originUrl), { method, headers: {
+        host: hostname, origin: 'http://localhost:3080', 'sec-fetch-site': 'cross-site',
+      } }, res => { res.resume(); resolve(res) })
+      req.on('error', reject)
+      req.end()
+    })
+  }
+  const route = await hit(ROUTE_PATH, host)
+  assert.equal(route.statusCode, 204)
+  assert.equal(route.headers[ROUTE_HEADER.toLowerCase()], connected.tunnel.routeMarker)
+  assert.equal(route.headers['access-control-allow-origin'], '*')
+  assert.equal(route.headers['access-control-expose-headers'], ROUTE_HEADER)
+  assert.equal(route.headers['cache-control'], 'no-store')
+  for (const req of [await hit(ROUTE_PATH, 'other.example.test'), await hit(ROUTE_PATH, host, 'POST'),
+    await hit('/', host), await hit(`${ROUTE_PATH}?extra=1`, host)]) {
+    assert.equal(req.statusCode, 403)
+    assert.equal(req.headers[ROUTE_HEADER.toLowerCase()], undefined)
+  }
+  assert.equal((await hit(ROUTE_PATH, new URL(connected.tunnel.originUrl).host)).statusCode, 404)
+  assert.equal((await fetch(connected.tunnel.originUrl)).status, 401)
+  assert.deepEqual(credentialReads, ['DSH_WEB_GATEWAY_CF_TOKEN'])
+  await update(value => ({ ...value, tunnel: { ...value.tunnel, enabled: false } }))
+  const stopped = await waitFor(() => call('status'), state => state.tunnel.phase === 'stopped')
+  assert.equal(stopped.tunnel.routeMarker, undefined)
+  await update(value => ({ ...value, tunnel: { ...value.tunnel, enabled: true } }))
+  const restarted = await waitFor(() => call('status'), state => state.tunnel.phase === 'connected')
+  assert.notEqual(restarted.tunnel.routeMarker, connected.tunnel.routeMarker)
 })

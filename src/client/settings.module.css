@@ -1,0 +1,45 @@
+.form { width:100%; color:var(--dsw-alias-label-primary); font-size:14px; line-height:22px; }
+.form > section { margin:0; }
+.heading,.field { display:flex; align-items:center; gap:12px; padding:14px 0; border-bottom:.5px solid var(--dsw-alias-border-l2); }
+.caption { display:flex; flex:1 1 220px; min-width:0; flex-direction:column; gap:3px; padding-right:24px; font-size:14px; font-weight:400; line-height:20px; }
+.subtitle { display:flex; align-items:center; flex-wrap:wrap; column-gap:8px; min-width:0; overflow-wrap:anywhere; font-size:12px; line-height:18px; color:var(--dsw-alias-label-tertiary); }
+.field { flex-wrap:wrap; }
+.field > :nth-child(2) { box-sizing:border-box; width:min(42%,240px); min-width:0; }
+.secret { position:relative; min-width:0; }
+.secret > span { box-sizing:border-box; width:100%; }
+.secret input { padding-right:40px; }
+.secret input::placeholder { color:var(--dsw-alias-label-primary); opacity:1; }
+.secretToggle { position:absolute; inset:1px 1px 1px auto; display:inline-flex; align-items:center; justify-content:center; width:32px; height:30px; padding:0; border:0; border-radius:var(--dsw-radius-md); background:transparent; color:var(--dsw-alias-label-secondary); cursor:pointer; }
+@media (hover:hover) { .secretToggle:hover:not(:disabled) { color:var(--dsw-alias-label-primary); } }
+.secretToggle:disabled { cursor:default; }
+.field [role=alert] { flex-basis:100%; }
+.selector,.disclosure { display:inline-flex; align-items:center; gap:8px; border:none; font:inherit; color:inherit; cursor:pointer; }
+.selector { height:36px; padding:0 12px; gap:12px; border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-module-platform); }
+@media (hover:hover) { .selector:hover { background:var(--dsw-alias-interactive-bg-hover); } }
+.disclosure { justify-content:center; width:24px; height:24px; padding:0; background:transparent; color:var(--dsw-alias-label-tertiary); border-radius:var(--dsw-radius-xs); }
+@media (hover:hover) { .disclosure:hover { background:var(--dsw-alias-interactive-bg-hover); } }
+.disclosure svg { transition:transform var(--ds-transition-duration-fast) var(--ds-ease-in-out); }
+.disclosure[aria-expanded=true] svg { transform:rotate(180deg); }
+.dotWrap { display:inline-flex; align-items:center; margin-inline-start:8px; width:8px; height:8px; vertical-align:middle; }
+.actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+.action { border:.5px solid var(--dsw-alias-border-l2); }
+.address { display:inline-flex; align-items:center; gap:5px; flex:0 1 auto; min-width:0; color:var(--dsw-alias-link); vertical-align:bottom; }
+.addressRow { display:flex; align-items:center; gap:5px; min-width:0; max-width:100%; line-height:20px; }
+.qrButton { display:inline-flex; flex:none; align-items:center; justify-content:center; width:20px; height:20px; padding:2px; border:0; border-radius:var(--dsw-radius-xs); background:transparent; color:var(--dsw-alias-label-tertiary); cursor:pointer; }
+@media (hover:hover) { .qrButton:hover { background:var(--dsw-alias-interactive-bg-hover); } }
+.qrPopover { position:fixed; inset:auto; margin:0; padding:8px; border:0; border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-1); box-shadow:var(--dsw-elevation-prominent); }
+.qrPopover img { display:block; width:184px; height:184px; border-radius:var(--dsw-radius-md); background:var(--dsw-alias-bg-layer-3); }
+.address span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.form [role=alert] { overflow-wrap:anywhere; }
+.form p { font-size:13px; color:var(--dsw-alias-label-secondary); margin:0; }
+.error { color:var(--dsw-alias-state-error-primary); white-space:pre-wrap; overflow-wrap:anywhere; padding:10px 0; }
+.form [disabled] { cursor:not-allowed; }
+@media (max-width:520px) {
+  .heading,.field { align-items:flex-start; }
+  .heading > .caption { flex:1 1 0; }
+  .caption { padding-right:0; }
+  .field > :nth-child(2),.selector { width:100%; }
+  .actions { width:100%; justify-content:flex-start; }
+}
+.guideRow { flex-wrap:wrap; }
+.guideRow > .caption { flex:1 1 220px; }

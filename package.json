@@ -1,11 +1,11 @@
 {
   "name": "dsh-web-gateway",
-  "version": "0.3.2",
+  "version": "2026.12.27",
   "type": "module",
   "main": "./src/host/index.js",
   "description": "Web Gateway, Basic Auth and Cloudflare Tunnel for DeepSeek Harness",
   "engines": {
-    "dsh": "0.3.0-rc.4",
+    "dsh": ">=0.4.0-rc.1 <0.4.1-0",
     "node": ">=24.9.0"
   },
   "exports": {
@@ -14,9 +14,7 @@
     "./package.json": "./package.json"
   },
   "dependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-host-directory-picker-browse": "0.3.0-rc.4",
-    "@deepseek-ai/schemastery": "^3.19.0",
+    "@deepseek-ai/dsh-host-directory-picker-browse": "0.4.0-rc.1",
     "qrcode-generator": "^2.0.4"
   },
   "files": [
@@ -24,6 +22,7 @@
     "src",
     "assets",
     "README.md",
+    "design.md",
     "dist"
   ],
   "dsh": {
@@ -31,10 +30,12 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-connection",
         "@deepseek-ai/dsh-api-remotes",
         "@deepseek-ai/dsh-client-resources",
-        "@deepseek-ai/dsh-client-locale"
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-slots"
       ]
     },
     "bundle": {
@@ -45,9 +46,10 @@
   },
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "check": "npm run build && node --check dist/client.js && node --check src/host/index.js && node --check src/host/config.js && node --check src/host/auth.js && node --check src/host/proxy.js && node --check src/host/directory-browser.js && node --check src/host/cloudflare.js && node --check src/host/managed-cloudflared.js",
+    "check": "npm run build && node --check dist/client.js && node --check src/route-check.js && node --check src/host/index.js && node --check src/host/config.js && node --check src/host/auth.js && node --check src/host/proxy.js && node --check src/host/directory-browser.js && node --check src/host/cloudflare.js && node --check src/host/managed-cloudflared.js",
     "build": "node build-client.js",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "pretest": "npm run build"
   },
   "icon": "./assets/icon.svg",
   "license": "MIT",
@@ -60,6 +62,22 @@
     "url": "https://github.com/ZHA30/dsh-web-gateway/issues"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2"
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/dsh-api-remotes": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-connection": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-locale": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-resources": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-plugin-manager": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-settings": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-slots": "0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "~3.21.0",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "semver": "7.8.5"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/schemastery": "~3.21.0"
   }
 }
