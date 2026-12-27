@@ -1,3 +1,4 @@
+import { ROUTE_PATH, ROUTE_HEADER } from '../route-check.js'
 import { createServer, request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { directoryBrowserPath } from './directory-browser.js'
@@ -12,12 +13,13 @@ function clean(headers) {
   return result
 }
 
-export function trusted(req, origins) {
-  if (req.headers['sec-fetch-site'] === 'cross-site' && !(req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document')) return false
+export function trusted(req, origins, publicProbe = false) {
+  if (!publicProbe && req.headers['sec-fetch-site'] === 'cross-site' && !(req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document')) return false
   const host = req.headers.host
   if (typeof host !== 'string') return false
   const allowed = origins().filter(Boolean).map(value => new URL(value))
   if (!allowed.some(value => value.host === host.toLowerCase())) return false
+  if (publicProbe) return true
   const origin = req.headers.origin
   if (origin === undefined) return true
   try {
@@ -26,7 +28,7 @@ export function trusted(req, origins) {
   } catch { return false }
 }
 
-export async function listenProxy({ host, port, upstreamOrigin, auth, origins }) {
+export async function listenProxy({ host, port, upstreamOrigin, auth, origins, routeMarker }) {
   const clients = new Set()
   const upstreams = new Map()
   const writes = new Map()
@@ -56,7 +58,16 @@ export async function listenProxy({ host, port, upstreamOrigin, auth, origins })
   const challenge = { 'WWW-Authenticate': 'Basic realm="DSH", charset="UTF-8"', 'Cache-Control': 'no-store' }
   const server = createServer(async (req, res) => {
     try {
-      if (!trusted(req, origins)) { res.writeHead(403, { 'Cache-Control': 'no-store' }).end('Forbidden'); return }
+      const probe = Boolean(routeMarker) && req.method === 'GET' && req.url === ROUTE_PATH
+      if (!trusted(req, origins, probe)) { res.writeHead(403, { 'Cache-Control': 'no-store' }).end('Forbidden'); return }
+      // Only the fixed-host tunnel answers this anonymous, credential-free probe.
+      if (probe) {
+        const marker = routeMarker(req.headers.host.toLowerCase())
+        if (!marker) { res.writeHead(404, { 'Cache-Control': 'no-store' }).end(); return }
+        res.writeHead(204, { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*',
+          'Access-Control-Expose-Headers': ROUTE_HEADER, [ROUTE_HEADER]: marker }).end()
+        return
+      }
       const headers = await auth.headers(req)
       if (res.destroyed) return
       if (!headers) { res.writeHead(401, challenge).end('Authentication required'); return }

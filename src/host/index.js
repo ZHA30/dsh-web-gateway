@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { Config, validate } from './config.js'
 import qrcode from 'qrcode-generator'
 import { createAuth } from './auth.js'
@@ -8,7 +9,7 @@ import { installManaged, uninstallManaged, managedStatus, managedPath } from './
 
 export { Config }
 export const name = 'web-gateway'
-export const inject = ['webServer', 'connection', 'connection.authentication', 'credentials']
+export const inject = ['webServer', 'connection', 'connection:authentication', 'credentials']
 const fingerprint = value => JSON.stringify(value)
 const message = error => error instanceof Error ? error.message : String(error)
 
@@ -35,7 +36,11 @@ export async function apply(ctx, config) {
     }
     return qrCache.get(value)
   }
-  const state = { exposure: { phase: 'stopped' }, auth: { passwordConfigured: false }, tunnel: { phase: 'stopped' } }
+  const state = { exposure: { phase: 'stopped' }, tunnel: { phase: 'stopped' } }
+  async function credentialInfo(ref) {
+    const { configured, source, writable } = await ctx.credentials.describe(ref)
+    return { configured, source, writable }
+  }
   const disconnect = () => { exposure?.disconnect(); tunnelListener?.disconnect() }
   const auth = createAuth(ctx, config.get().auth, disconnect)
   await installDirectoryBrowser(ctx, auth)
@@ -61,8 +66,6 @@ export async function apply(ctx, config) {
       await auth.update(next.auth, next.exposure.enabled || next.tunnel.enabled)
       authKey = identity
     }
-    state.auth = { passwordConfigured: Boolean((await ctx.credentials.resolve(next.auth.passwordRef))?.value),
-      tokenConfigured: Boolean((await ctx.credentials.resolve(next.tunnel.tokenRef))?.value) }
     if (stopped) return
     const key = fingerprint(next.exposure)
     if (key !== exposureKey) {
@@ -98,7 +101,10 @@ export async function apply(ctx, config) {
         controller.signal.throwIfAborted()
         if (next.tunnel.mode === 'token' && !token) throw Object.assign(new Error('请先配置 Cloudflare Tunnel token'), { localeKey: 'missingTunnelToken' })
         tunnelListener = await listenProxy({ host: '127.0.0.1', port: next.tunnel.mode === 'quick' ? 0 : next.tunnel.originPort, upstreamOrigin: ctx.webServer.getOrigin(), auth,
-          origins: () => [tunnelListener?.url, publicUrl] })
+          origins: () => [tunnelListener?.url, publicUrl],
+          routeMarker: next.tunnel.mode === 'token' ? host => {
+            if (publicUrl && new URL(publicUrl).host === host) return state.tunnel.routeMarker
+          } : undefined })
         controller.signal.throwIfAborted()
         state.tunnel = { phase: 'starting', originUrl: tunnelListener.url }
         const installed = await managedStatus()
@@ -112,7 +118,8 @@ export async function apply(ctx, config) {
         })
         controller.signal.throwIfAborted()
         publicUrl = tunnel.url
-        state.tunnel = { phase: 'connected', originUrl: tunnelListener.url, publicUrl }
+        state.tunnel = { phase: 'connected', originUrl: tunnelListener.url, publicUrl,
+          ...(next.tunnel.mode === 'token' ? { routeMarker: randomUUID() } : {}) }
       } catch (error) {
         await closeTunnel()
         if (!controller.signal.aborted && !stopped) {
@@ -161,8 +168,10 @@ export async function apply(ctx, config) {
         const fail = (code, message) => respond({ ok: false, error: { code, message, details: {} } })
         if (method === 'retryTunnel') { retryRevision++; void update() }
         if (method === 'status') {
-          const installed = await managedStatus()
-          const result = structuredClone({ ...state, cloudflared: { ...installed, busy: managerBusy, progress: managerProgress } })
+          const next = config.get()
+          const [installed, password, token] = await Promise.all([managedStatus(),
+            credentialInfo(next.auth.passwordRef), credentialInfo(next.tunnel.tokenRef)])
+          const result = structuredClone({ ...state, auth: { password, token }, cloudflared: { ...installed, busy: managerBusy, progress: managerProgress } })
           for (const [item, key] of [[result.exposure, 'url'], [result.tunnel, 'publicUrl']]) {
             if (item[key]) item.qr = qrData(item[key])
           }
