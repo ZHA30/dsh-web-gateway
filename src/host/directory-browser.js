@@ -79,6 +79,7 @@ export async function installDirectoryBrowser(ctx, auth) {
   // separate Cordis contexts. The Desktop keeps its original capability.
   const scope = ctx.isolate('directoryPicker')
   const backend = scope.plugin(BrowseDirectoryPicker, BrowseDirectoryPicker.Config({}))
-  await backend.await()
+  if (typeof backend.then === 'function') await backend
+  else await backend.await()
   registerDirectoryBrowser(ctx, backend.ctx.directoryPicker, auth)
 }
